@@ -1063,9 +1063,8 @@ static BOOL _NSBytesAreValidUTF8(const uint8_t *bytes, NSUInteger length)
     }
     if (shouldCopy)
     {
-        id string = [self initWithBytes:bytes length:length encoding:encoding];
-        free(bytes);
-        return string;
+        // The bytes stay with the caller.
+        return [self initWithBytes:bytes length:length encoding:encoding];
     }
     else
     {
@@ -1077,6 +1076,24 @@ static BOOL _NSBytesAreValidUTF8(const uint8_t *bytes, NSUInteger length)
 {
     NSStringEncoding usedEncoding;
     return [self _initWithBytesOfUnknownEncoding:(void *)[data bytes] length:[data length] copy:YES usedEncoding:&usedEncoding];
+}
+
++ (NSStringEncoding)stringEncodingForData:(NSData *)data encodingOptions:(NSDictionary *)options convertedString:(NSString **)string usedLossyConversion:(BOOL *)usedLossyConversion
+{
+    NSStringEncoding encoding = 0;
+    NSString *converted = [[self alloc] _initWithBytesOfUnknownEncoding:(void *)[data bytes] length:[data length] copy:YES usedEncoding:&encoding];
+
+    if (usedLossyConversion != NULL)
+    {
+        *usedLossyConversion = NO;
+    }
+    if (string != NULL)
+    {
+        *string = [[converted retain] autorelease];
+    }
+    BOOL found = converted != nil;
+    [converted release];
+    return found ? encoding : 0;
 }
 
 - (id)initWithContentsOfURL:(NSURL *)url usedEncoding:(NSStringEncoding *)enc error:(NSError **)error
@@ -1616,7 +1633,7 @@ CF_INLINE Boolean isALineSeparatorTypeCharacter(UniChar ch, Boolean includeLineE
         else
         {
             NSInteger idx = range.location;
-            ch = [self characterAtIndex:idx];
+            ch = idx < len ? [self characterAtIndex:idx] : 0;
             idx--;
             if (ch == NewLine && [self characterAtIndex:idx] == CarriageReturn)
             {
@@ -1687,7 +1704,7 @@ CF_INLINE Boolean isALineSeparatorTypeCharacter(UniChar ch, Boolean includeLineE
                 else
                 {
                     idx++;
-                    ch = [self characterAtIndex:idx];
+                    ch = idx < len ? [self characterAtIndex:idx] : 0;
                 }
             }
         }

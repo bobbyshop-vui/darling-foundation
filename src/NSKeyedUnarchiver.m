@@ -113,6 +113,20 @@ typedef struct offsetDataStruct {
 
 @implementation NSKeyedUnarchiver
 
+// A class is allowed when it, or a class it inherits from, was asked for: an
+// archived NSMutableArray will do for an NSArray.
+static BOOL _NSKeyedUnarchiverAllowsClass(NSSet *allowedClasses, Class cls)
+{
+    for (Class candidate = cls; candidate != Nil; candidate = class_getSuperclass(candidate))
+    {
+        if ([allowedClasses containsObject:candidate])
+        {
+            return YES;
+        }
+    }
+    return NO;
+}
+
 static NSString *unescapeKey(NSString *key)
 {
     if (key == nil)
@@ -597,7 +611,7 @@ static id _decodeObjectBinary(NSKeyedUnarchiver *unarchiver, NSUInteger uid1) NS
         if ([unarchiver requiresSecureCoding])
         {
             NSSet *allowedClassSet = [unarchiver allowedClasses];
-            if (![allowedClassSet containsObject:class]) {
+            if (!_NSKeyedUnarchiverAllowsClass(allowedClassSet, class)) {
                 exception = [NSException exceptionWithName:NSInvalidUnarchiveOperationException
                                         reason:[NSString stringWithFormat:@"%@ was unexpected. The expected classes are %@", className, allowedClassSet]
                                       userInfo: @{@"__NSCoderInternalErrorCode" : @4864}];
@@ -762,7 +776,7 @@ static id _decodeObjectXML(NSKeyedUnarchiver *unarchiver, NSString *key)
     if ([unarchiver requiresSecureCoding])
     {
         NSSet *allowedClassSet = [unarchiver allowedClasses];
-        if (![allowedClassSet containsObject:class]) {
+        if (!_NSKeyedUnarchiverAllowsClass(allowedClassSet, class)) {
             [[NSException exceptionWithName:NSInvalidUnarchiveOperationException
                                     reason:[NSString stringWithFormat:@"%@ was unexpected. The expected classes are %@", className, allowedClassSet]
                                     userInfo: @{@"__NSCoderInternalErrorCode" : @4864} ] raise];

@@ -907,16 +907,19 @@ static os_unfair_lock kvoLegacyDependentKeysLock = OS_UNFAIR_LOCK_INIT;
 
     NSSet* result = [NSSet set];
 
+    // The keys are set on a class and hold for its subclasses too, including
+    // the NSKVONotifying_ class that KVO makes for an observed object.
     os_unfair_lock_lock(&kvoLegacyDependentKeysLock);
     if (kvoLegacyDependentKeys)
     {
-        CFDictionaryRef classDict = CFDictionaryGetValue(kvoLegacyDependentKeys, self);
-        if (classDict)
+        for (Class cls = self; cls != Nil; cls = class_getSuperclass(cls))
         {
-            NSArray* keys = CFDictionaryGetValue(classDict, key);
+            CFDictionaryRef classDict = CFDictionaryGetValue(kvoLegacyDependentKeys, cls);
+            NSArray* keys = classDict ? CFDictionaryGetValue(classDict, key) : NULL;
             if (keys)
             {
                 result = [NSSet setWithArray: keys];
+                break;
             }
         }
     }
