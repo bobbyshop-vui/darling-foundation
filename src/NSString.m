@@ -2088,40 +2088,100 @@ static const char* bytesInEncoding(NSString *string, BOOL externalRep, NSStringE
         return;
     }
 
-    CFOptionFlags options = 0;
-    if ((opts & NSStringEnumerationByLines) != 0)
+    if (range.location > [self length] || NSMaxRange(range) > [self length])
     {
-        options |= kCFStringTokenizerUnitLineBreak;
+        [NSException raise:NSRangeException format:@"Range %@ out of bounds", NSStringFromRange(range)];
+        return;
     }
-    if ((opts & NSStringEnumerationByParagraphs) != 0)
-    {
-        options |= kCFStringTokenizerUnitParagraph;
-    }
-    if ((opts & NSStringEnumerationByWords) != 0)
-    {
-        options |= kCFStringTokenizerUnitWord;
-    }
-    if ((opts & NSStringEnumerationBySentences) != 0)
-    {
-        options |= kCFStringTokenizerUnitSentence;
-    }
-#warning TODO https://code.google.com/p/apportable/issues/detail?id=272
 
-    CFLocaleRef locale = CFLocaleCopyCurrent();
-    CFStringTokenizerRef tokenizer = CFStringTokenizerCreate(kCFAllocatorDefault, (CFStringRef)self, CFRangeMake(range.location, range.length), options, locale);
+    // The unit is a number, not a set of flags. First find the pieces: where
+    // each starts, where it ends and where the next one starts.
+    NSUInteger unit = opts & 0xFF;
+    NSUInteger end = NSMaxRange(range), location = range.location;
+    NSUInteger count = 0, capacity = 16;
+    NSRange *substrings = malloc(capacity * sizeof(NSRange));
+    NSRange *enclosing = malloc(capacity * sizeof(NSRange));
+#define ADD_PIECE(substringRange, enclosingRange)                             \
+    do                                                                        \
+    {                                                                         \
+        if (count == capacity)                                                \
+        {                                                                     \
+            capacity *= 2;                                                    \
+            substrings = realloc(substrings, capacity * sizeof(NSRange));     \
+            enclosing = realloc(enclosing, capacity * sizeof(NSRange));       \
+        }                                                                     \
+        substrings[count] = (substringRange);                                 \
+        enclosing[count++] = (enclosingRange);                                \
+    } while (0)
 
-    CFStringTokenizerTokenType type = kCFStringTokenizerTokenNone;
+    if (unit == NSStringEnumerationByWords || unit == NSStringEnumerationBySentences)
+    {
+        CFLocaleRef locale = CFLocaleCopyCurrent();
+        CFStringTokenizerRef tokenizer = CFStringTokenizerCreate(kCFAllocatorDefault, (CFStringRef)self, CFRangeMake(range.location, range.length),
+            unit == NSStringEnumerationByWords ? kCFStringTokenizerUnitWord : kCFStringTokenizerUnitSentence, locale);
+        while (tokenizer != NULL && CFStringTokenizerAdvanceToNextToken(tokenizer) != kCFStringTokenizerTokenNone)
+        {
+            CFRange token = CFStringTokenizerGetCurrentTokenRange(tokenizer);
+            NSRange piece = NSMakeRange(token.location, token.length);
+            if (count > 0)
+            {
+                enclosing[count - 1].length = piece.location - enclosing[count - 1].location;
+            }
+            ADD_PIECE(piece, NSMakeRange(count > 0 ? piece.location : range.location, NSMaxRange(piece) - (count > 0 ? piece.location : range.location)));
+        }
+        if (count > 0)
+        {
+            enclosing[count - 1].length = end - enclosing[count - 1].location;
+        }
+        if (tokenizer != NULL)
+        {
+            CFRelease(tokenizer);
+        }
+        CFRelease(locale);
+    }
+    else if (unit == NSStringEnumerationByComposedCharacterSequences)
+    {
+        while (location < end)
+        {
+            NSRange piece = [self rangeOfComposedCharacterSequenceAtIndex:location];
+            if (NSMaxRange(piece) <= location)
+            {
+                piece = NSMakeRange(location, 1);
+            }
+            ADD_PIECE(piece, piece);
+            location = NSMaxRange(piece);
+        }
+    }
+    else
+    {
+        while (location < end)
+        {
+            NSUInteger next, contentsEnd;
+            [self _getBlockStart:NULL end:&next contentsEnd:&contentsEnd forRange:NSMakeRange(location, 0) stopAtLineSeparators:unit == NSStringEnumerationByLines];
+            contentsEnd = MIN(contentsEnd, end);
+            next = MIN(next, end);
+            ADD_PIECE(NSMakeRange(location, contentsEnd - location), NSMakeRange(location, next - location));
+            if (next <= location)
+            {
+                break;
+            }
+            location = next;
+        }
+    }
+#undef ADD_PIECE
+
     BOOL stop = NO;
-    while (kCFStringTokenizerTokenNone != (type = CFStringTokenizerAdvanceToNextToken(tokenizer)) && !stop)
+    for (NSUInteger i = 0; i < count && !stop; i++)
     {
-        CFRange tokenRange = CFStringTokenizerGetCurrentTokenRange(tokenizer);
-        NSRange substringRange = NSMakeRange(tokenRange.location, tokenRange.length);
-        NSString *substring = [self substringWithRange:substringRange];
-        block(substring, substringRange, substringRange /* this is incorrect and should be fixed */, &stop);
+        NSUInteger index = (opts & NSStringEnumerationReverse) != 0 ? count - 1 - i : i;
+        @autoreleasepool
+        {
+            NSString *substring = (opts & NSStringEnumerationSubstringNotRequired) != 0 ? nil : [self substringWithRange:substrings[index]];
+            block(substring, substrings[index], enclosing[index], &stop);
+        }
     }
-
-    CFRelease(tokenizer);
-    CFRelease(locale);
+    free(substrings);
+    free(enclosing);
 }
 
 - (void)enumerateLinesUsingBlock:(void (^)(NSString *line, BOOL *stop))block

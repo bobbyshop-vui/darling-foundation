@@ -613,9 +613,19 @@ static void VFLAddConstraint(NSMutableArray *constraints, id item, NSLayoutAttri
     }
 }
 
+// The view that has the constraint lays out anew.
+- (void)_changed
+{
+    if (_active && [_installedView respondsToSelector:@selector(setNeedsUpdateConstraints:)])
+        ((void (*)(id, SEL, BOOL))objc_msgSend)(_installedView, @selector(setNeedsUpdateConstraints:), YES);
+}
+
 - (void)setConstant:(CGFloat)constant
 {
+    if (constant == _constant)
+        return;
     _constant = constant;
+    [self _changed];
 }
 
 - (void)setIdentifier:(NSString *)identifier
@@ -629,7 +639,10 @@ static void VFLAddConstraint(NSMutableArray *constraints, id item, NSLayoutAttri
 
 - (void)setPriority:(NSLayoutPriority)priority
 {
+    if (priority == _priority)
+        return;
     _priority = priority;
+    [self _changed];
 }
 
 - (void)setShouldBeArchived:(BOOL)shouldBeArchived
