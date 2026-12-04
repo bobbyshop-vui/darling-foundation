@@ -39,7 +39,6 @@ set(foundation_sources
 	src/NSExtensionContext+Additions.m
 	src/NSExtensionItem+Additions.m
 	src/NSIndexSpecifier+Additions.m
-	src/NSItemProvider+Additions.m
 	src/NSMeasurement+Additions.m
 	src/NSMetadataItem+Additions.m
 	src/NSMetadataQuery+Additions.m

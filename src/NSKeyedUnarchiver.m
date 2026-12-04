@@ -816,7 +816,12 @@ static id _decodeObjectBinary(NSKeyedUnarchiver *unarchiver, NSUInteger uid1, NS
 
             NSCAssert(instance != nil, @"object was replaced as nil from awakeAfterUsingCoder:");
 
-            id delegateRes = [unarchiver->_delegate unarchiver: unarchiver didDecodeObject: instance];
+            // (an optional method)
+            id delegateRes = nil;
+            if ([unarchiver->_delegate respondsToSelector: @selector(unarchiver:didDecodeObject:)])
+                delegateRes = [unarchiver->_delegate unarchiver: unarchiver didDecodeObject: instance];
+            else
+                delegateRes = instance;
             if (delegateRes != nil)
             {
                 instance = delegateRes;
@@ -985,7 +990,12 @@ static id _decodeObjectXML(NSKeyedUnarchiver *unarchiver, NSString *key)
         //     }
         // }
 
-        id delegateRes = [unarchiver->_delegate unarchiver: unarchiver didDecodeObject: instance];
+        // (an optional method)
+            id delegateRes = nil;
+            if ([unarchiver->_delegate respondsToSelector: @selector(unarchiver:didDecodeObject:)])
+                delegateRes = [unarchiver->_delegate unarchiver: unarchiver didDecodeObject: instance];
+            else
+                delegateRes = instance;
         if (delegateRes != nil)
         {
             instance = delegateRes;
