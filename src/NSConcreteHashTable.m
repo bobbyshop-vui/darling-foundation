@@ -85,7 +85,7 @@ typedef GSIMapNode_t *GSIMapNode;
  (M->legacy ? M->cb.old.hash(M, X.ptr) \
  : pointerFunctionsHash(&M->cb.pf, X.ptr))
 #define GSI_MAP_EQUAL(M, X, Y)\
- (M->legacy ? M->cb.old.isEqual(M, X.ptr, Y.ptr) \
+ (X.ptr == Y.ptr ? YES : M->legacy ? M->cb.old.isEqual(M, X.ptr, Y.ptr) \
  : pointerFunctionsEqual(&M->cb.pf, X.ptr, Y.ptr))
 #define GSI_MAP_RELEASE_KEY(M, X)\
  (M->legacy ? M->cb.old.release(M, X.ptr) \

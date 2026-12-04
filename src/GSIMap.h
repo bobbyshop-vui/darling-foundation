@@ -1016,7 +1016,12 @@ GSIMapCountByEnumeratingWithStateObjectsCount(GSIMapTable map,
   for (i = 0; i < count; i++)
     {
       GSIMapNode node = GSIMapEnumeratorNextNode(&enumerator);
-      if (0 != node)
+      /* The map counted objects that are gone by now: there are fewer left. */
+      if (0 == node)
+        {
+          count = i;
+          break;
+        }
         {
           /* UGLY HACK: Lets this compile with any key type.  Fast enumeration
            * will only work with things that are id-sized, however, so don't

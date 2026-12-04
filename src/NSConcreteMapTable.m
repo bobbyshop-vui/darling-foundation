@@ -93,7 +93,7 @@ typedef GSIMapNode_t *GSIMapNode;
  (M->legacy ? M->cb.old.k.hash(M, X.ptr) \
  : pointerFunctionsHash(&M->cb.pf.k, X.ptr))
 #define GSI_MAP_EQUAL(M, X, Y)\
- (M->legacy ? M->cb.old.k.isEqual(M, X.ptr, Y.ptr) \
+ (X.ptr == Y.ptr ? YES : M->legacy ? M->cb.old.k.isEqual(M, X.ptr, Y.ptr) \
  : pointerFunctionsEqual(&M->cb.pf.k, X.ptr, Y.ptr))
 #define GSI_MAP_RELEASE_KEY(M, X)\
  (M->legacy ? M->cb.old.k.release(M, X.ptr) \
@@ -1380,11 +1380,13 @@ const NSMapTableValueCallBacks NSOwnedPointerMapValueCallBacks =
 {
   GSIMapNode	node;
 
+  /* Both arguments may be nil, which stores nothing. */
   if (aKey == nil)
+    return;
+  if (anObject == nil)
     {
-      [NSException raise: NSInvalidArgumentException
-		  format: @"[%@-%@:] given nil argument",
-        NSStringFromClass([self class]), NSStringFromSelector(_cmd)];
+      [self removeObjectForKey: aKey];
+      return;
     }
   node = GSIMapNodeForKey(self, (GSIMapKey)aKey);
   if (node)

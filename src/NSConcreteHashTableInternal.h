@@ -133,6 +133,13 @@ pointerFunctionsAcquire(PFInfo *PF, void **dst, void *src)
   if (PF->acquireFunction != 0)
     src = (*PF->acquireFunction)(src, PF->sizeFunction,
     PF->options & NSPointerFunctionsCopyIn ? YES : NO);
+  // The slot of a weak item may be registered with the runtime already:
+  // storing to it again replaces that.
+  if (memoryType(PF->options, NSPointerFunctionsWeakMemory))
+    {
+      ARC_WEAK_WRITE(dst, src);
+      return src;
+    }
   // FIXME: This shouldn't be here.  Acquire and assign are separate
   // operations.  Acquire is for copy-in operations (i.e. retain / copy),
   // assign is for move operations of already-owned pointers.  Combining them
@@ -179,6 +186,9 @@ pointerFunctionsHash(PFInfo *PF, void *item)
 static inline BOOL
 pointerFunctionsEqual(PFInfo *PF, void *item1, void *item2)
 {
+  /* An item is always equal to itself, whatever its -isEqual: says. */
+  if (item1 == item2)
+    return YES;
   if (PF->isEqualFunction != 0)
     return (*PF->isEqualFunction)(item1, item2, PF->sizeFunction);
   if (item1 == item2)

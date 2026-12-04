@@ -1520,7 +1520,7 @@ static NSUInteger __NSEnumerateIndexSingleIndexRange(NSRange range, NSEnumeratio
     else if (options & NSEnumerationReverse)
     {
         BOOL stop = NO;
-        for (NSInteger i = range.location + range.length - 1 ; i >= range.location; i--)
+        for (NSInteger i = (NSInteger)(range.location + range.length) - 1 ; i >= (NSInteger)range.location; i--)
         {
             if (block(i, &stop))
             {
@@ -1713,7 +1713,7 @@ static NSIndexSet *__NSEnumerateIndexesSingleIndexRange(NSRange range, NSEnumera
     else if (options & NSEnumerationReverse)
     {
         BOOL stop = NO;
-        for (NSInteger i = range.location + range.length - 1 ; i >= range.location; i--)
+        for (NSInteger i = (NSInteger)(range.location + range.length) - 1 ; i >= (NSInteger)range.location; i--)
         {
             if (block(i, &stop))
             {

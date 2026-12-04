@@ -57,6 +57,15 @@ enum {
 	return sharedInstance;
 }
 
+// +alloc gives out one shared placeholder, which no caller may release: every
+// initializer returns an object of its own.
+- (id) init
+{
+	if ([self class] == [NSFileWrapper class])
+		return [self initRegularFileWithContents: [NSData data]];
+	return [super init];
+}
+
 - (BOOL) updateFromPath: (NSString*) path attributes: (NSDictionary*) attrs
 {
     [_path release];
