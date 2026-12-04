@@ -1397,6 +1397,24 @@ static BOOL __NSLegacyCopyItem(NSFileManager *fm, NSString *src, NSString *dest,
     return [[[NSData alloc] initWithContentsOfFile:path] autorelease];
 }
 
+// rename(2) for items that may be on different volumes: those are copied, and the original is removed.
+static int _NSRenameAcrossVolumes(NSFileManager *manager, NSString *from, NSString *to)
+{
+    if (rename([from fileSystemRepresentation], [to fileSystemRepresentation]) == 0)
+    {
+        return 0;
+    }
+    if (errno == EXDEV)
+    {
+        if ([manager copyItemAtPath:from toPath:to error:NULL] && [manager removeItemAtPath:from error:NULL])
+        {
+            return 0;
+        }
+        errno = EXDEV;
+    }
+    return -1;
+}
+
 - (BOOL)moveItemAtPath:(NSString *)srcPath toPath:(NSString *)dstPath error:(NSError **)error
 {
     if (error != NULL) {
@@ -1413,7 +1431,7 @@ static BOOL __NSLegacyCopyItem(NSFileManager *fm, NSString *src, NSString *dest,
         return NO;
     }
 
-    if (rename([srcPath fileSystemRepresentation], [dstPath fileSystemRepresentation]) != -1) {
+    if (_NSRenameAcrossVolumes(self, srcPath, dstPath) != -1) {
         return YES;
     }
 
@@ -1846,7 +1864,7 @@ static BOOL _NSFileContentsEqual(const char *a, const char *b)
     }
     if (!originalExists)
     {
-        if (rename([replacement fileSystemRepresentation], [original fileSystemRepresentation]) != 0)
+        if (_NSRenameAcrossVolumes(self, replacement, original) != 0)
         {
             if (error)
             {
@@ -1910,7 +1928,7 @@ static BOOL _NSFileContentsEqual(const char *a, const char *b)
         }
         return NO;
     }
-    if (rename([replacement fileSystemRepresentation], [original fileSystemRepresentation]) != 0)
+    if (_NSRenameAcrossVolumes(self, replacement, original) != 0)
     {
         int savedErrno = errno;
         rename([aside fileSystemRepresentation], [original fileSystemRepresentation]);
@@ -2093,34 +2111,6 @@ static BOOL _NSFileContentsEqual(const char *a, const char *b)
 - (NSURL *)homeDirectoryForCurrentUser
 {
     return [NSURL fileURLWithPath:NSHomeDirectory() isDirectory:YES];
-}
-
-// Moves src to dst, falling back to copy and remove when they live on different file systems.
-- (BOOL)_moveItemAtPath:(NSString *)src toPathAllowingCrossDevice:(NSString *)dst error:(NSError **)error
-{
-    if (rename([src fileSystemRepresentation], [dst fileSystemRepresentation]) == 0)
-    {
-        return YES;
-    }
-    int code = errno;
-    if (code == EXDEV)
-    {
-        NSError *copyError = nil;
-        if ([self copyItemAtPath:src toPath:dst error:&copyError] && [self removeItemAtPath:src error:&copyError])
-        {
-            return YES;
-        }
-        if (error != NULL)
-        {
-            *error = copyError;
-        }
-        return NO;
-    }
-    if (error != NULL)
-    {
-        *error = _NSErrorWithFilePathAndErrno(src, code);
-    }
-    return NO;
 }
 
 @end
