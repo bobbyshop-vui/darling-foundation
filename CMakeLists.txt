@@ -30,6 +30,41 @@ add_definitions(
 )
 
 set(foundation_sources
+	src/NSAppleEventManager+Additions.m
+	src/NSBackgroundActivityScheduler+Additions.m
+	src/NSCalendar+Additions.m
+	src/NSConnection+Additions.m
+	src/NSData+Additions.m
+	src/NSDecimalNumber+Additions.m
+	src/NSExtensionContext+Additions.m
+	src/NSExtensionItem+Additions.m
+	src/NSIndexSpecifier+Additions.m
+	src/NSItemProvider+Additions.m
+	src/NSMeasurement+Additions.m
+	src/NSMetadataItem+Additions.m
+	src/NSMetadataQuery+Additions.m
+	src/NSMutableAttributedString+Additions.m
+	src/NSNameSpecifier+Additions.m
+	src/NSNumber+Additions.m
+	src/NSPersonNameComponentsFormatter+Additions.m
+	src/NSPort+Additions.m
+	src/NSRegularExpression+Additions.m
+	src/NSScanner+Additions.m
+	src/NSScriptClassDescription+Additions.m
+	src/NSScriptCommand+Additions.m
+	src/NSScriptCommandDescription+Additions.m
+	src/NSScriptExecutionContext+Additions.m
+	src/NSScriptObjectSpecifier+Additions.m
+	src/NSSharedKeySet+Additions.m
+	src/NSSocketPortNameServer+Additions.m
+	src/NSTextCheckingResult+Additions.m
+	src/NSURLProtocol+Additions.m
+	src/NSURLSession+Additions.m
+	src/NSURLSessionConfiguration+Additions.m
+	src/NSURLSessionTask+Additions.m
+	src/NSUndoManager+Additions.m
+	src/NSUniqueIDSpecifier+Additions.m
+	src/NSUserScriptTask+Additions.m
 	src/_DebugUtils.m
 	src/NSAppleScript.m
 	src/NSStringCompletions.m
@@ -245,6 +280,9 @@ set(foundation_sources
 	src/NSOrderedSet+XcodeAdditions.m
 	src/XcodeLazySymbols.m
 	src/_NSExtensionContextVendor.m
+	src/NSExtension.m
+	src/NSMessagePortNameServer.m
+	src/NSFileProviderService.m
 	src/NSXMLDocument.m
 	src/NSXMLDTD.m
 	src/NSXMLDTDNode.m

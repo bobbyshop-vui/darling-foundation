@@ -18,10 +18,9 @@
 */
 
 #import <Foundation/NSExtensionContext.h>
-#import <Foundation/NSArray.h>
-#import <Foundation/NSDictionary.h>
 #import <Foundation/NSMethodSignature.h>
 #import <Foundation/NSInvocation.h>
+#import <Foundation/NSError.h>
 
 NSString * const NSExtensionItemsAndErrorsKey = @"NSExtensionItemsAndErrorsKey";
 
@@ -31,34 +30,21 @@ NSString * const NSExtensionPointName = @"NSExtensionPointName";
 
 @implementation NSExtensionContext
 
-- (NSMethodSignature *)methodSignatureForSelector:(SEL)aSelector {
-    return [NSMethodSignature signatureWithObjCTypes: "v@:"];
+// There is no extension host to deliver the cancellation to, so the error is retained
+// for the lifetime of the context.
+- (void)cancelRequestWithError:(NSError *)error
+{
+    if (error != _extensionCancellationError)
+    {
+        [_extensionCancellationError release];
+        _extensionCancellationError = [error retain];
+    }
 }
 
-- (void)forwardInvocation:(NSInvocation *)anInvocation {
-    NSLog(@"Stub called: %@ in %@", NSStringFromSelector([anInvocation selector]), [self class]);
-}
-
-@end
-
-// A private class; the SDK's headers do not declare it.
-@interface NSExtension : NSObject
-@end
-
-@implementation NSExtension
-
-// Darling runs no app extensions: matching finds none.
-+ (id)beginMatchingExtensionsWithAttributes:(NSDictionary *)attributes completion:(void (^)(NSArray *extensions, NSError *error))completion {
-    if (completion != nil)
-        completion(@[], nil);
-    return [[[NSObject alloc] init] autorelease];
-}
-
-+ (void)endMatchingExtensions:(id)token {
-}
-
-+ (NSArray *)extensionsWithMatchingAttributes:(NSDictionary *)attributes error:(NSError **)error {
-    return @[];
+- (void)dealloc
+{
+    [_extensionCancellationError release];
+    [super dealloc];
 }
 
 - (NSMethodSignature *)methodSignatureForSelector:(SEL)aSelector {
@@ -70,3 +56,5 @@ NSString * const NSExtensionPointName = @"NSExtensionPointName";
 }
 
 @end
+
+// NSExtension is implemented in NSExtension.m.

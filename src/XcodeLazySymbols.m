@@ -56,26 +56,20 @@ NSStringEncoding _NSDefaultFileSystemEncoding(void)
 	return NSUTF8StringEncoding;
 }
 
-NSDictionary *_NSDictionaryOfVariableBindings(NSString *keyNames, id firstValue, ...)
-{
-	NSMutableDictionary *bindings = [[NSMutableDictionary alloc] init];
-	if (!keyNames || ![keyNames length] || !firstValue) return [bindings autorelease];
-
-	NSArray *keys = [keyNames componentsSeparatedByString:@","];
-	va_list args;
-	va_start(args, firstValue);
-	id value = firstValue;
-	for (NSString *rawKey in keys) {
-		if (!value) break;
-		NSString *key = [rawKey stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
-		if ([key length]) [bindings setObject:value forKey:key];
-		value = va_arg(args, id);
-	}
-	va_end(args);
-	return [bindings autorelease];
-}
-
 id _NSConvertToASCIIorUnicode2(void)
 {
 	return nil;
+}
+
+NSError *_NSErrorWithFilePathAndErrno(id path, int errorNumber)
+{
+	NSString *pathKey = [path isKindOfClass:[NSURL class]] ? NSURLErrorKey : NSFilePathErrorKey;
+	NSString *reason = [NSString stringWithFormat:@"%s", strerror(errorNumber)];
+	NSError *underlying = [NSError errorWithDomain:NSPOSIXErrorDomain
+											   code:errorNumber
+											 userInfo:@{NSLocalizedDescriptionKey: reason}];
+	NSMutableDictionary *info = [NSMutableDictionary dictionaryWithObject:underlying
+													 forKey:NSUnderlyingErrorKey];
+	if (path) [info setObject:path forKey:pathKey];
+	return [NSError errorWithDomain:NSPOSIXErrorDomain code:errorNumber userInfo:info];
 }
