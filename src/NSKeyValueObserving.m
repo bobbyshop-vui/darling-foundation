@@ -49,7 +49,15 @@ static OSSpinLock _NSKeyValueObservationInfoCreationSpinLock = OS_SPINLOCK_INIT;
 static NSRecursiveLock *__NSKeyValueObserverRegisterationLock = nil;
 static dispatch_once_t __NSKeyValueObserverRegistrationLockCreationToken;
 
-static const char *kOriginalImplementationMethodNamePrefix = "_original_";
+// The selector a notifying class keeps the original setter under.
+static SEL NSKVOOriginalImplementationSelector(SEL selector)
+{
+    char *name = NULL;
+    asprintf(&name, "_original_%s", sel_getName(selector));
+    SEL original = sel_registerName(name);
+    free(name);
+    return original;
+}
 
 static pthread_key_t _NSKVOPthreadKey;
 
@@ -750,7 +758,7 @@ static void NSKVODeallocate(id self, SEL _cmd)
     NSArray *observances = [[observationInfo observances] retain];
     struct objc_super super = {self, class_getSuperclass(object_getClass(self))};
     const char *name = object_getClassName(self);
-    (void)(void (*)(id, SEL))objc_msgSendSuper(&super, _cmd);
+    ((void (*)(struct objc_super *, SEL))objc_msgSendSuper)(&super, _cmd);
     if (observances.count > 0)
     {
         NSKVODeallocateBreak(self, name);
@@ -1155,16 +1163,9 @@ void _NSKVONotifyingEnableForInfoAndKey(NSKVONotifyingInfo *notifyingInfo, NSStr
                 {
                     NSKVONotifyingSetMethodImplementation(notifyingInfo, @selector(forwardInvocation:), (IMP)&NSKVOForwardInvocation, nil);
                     Class otherClass= notifyingInfo->_notifyingClass;
-                    const char *methodName = sel_getName(selector);
-                    int nameLength = strlen(methodName);
-                    const char *prefix = kOriginalImplementationMethodNamePrefix;
-                    char buffer[29] = {0};
-                    strlcpy(buffer, prefix, nameLength+strlen(prefix));
-                    strlcat(buffer, methodName, nameLength+strlen(prefix));
-                    SEL newForwardingSelector = sel_registerName(buffer);
-                    IMP originalIMP = method_getImplementation(m);
-                    const char *originalTypeEncoding = method_getTypeEncoding(m);
-                    class_addMethod(otherClass, newForwardingSelector, originalIMP, originalTypeEncoding);
+                    class_addMethod(otherClass, NSKVOOriginalImplementationSelector(selector), method_getImplementation(m), typeEncoding);
+                    // Without a setter for this type, the call comes through forwardInvocation:.
+                    NSKVONotifyingSetMethodImplementation(notifyingInfo, selector, (IMP)&_objc_msgForward, key);
                 }
 				else
 	                NSKVONotifyingSetMethodImplementation(notifyingInfo, selector, replacementSetter, key);
@@ -1216,13 +1217,7 @@ static void NSKVOForwardInvocation(id self, SEL _cmd, NSInvocation *invocation)
     if (key != nil)
     {
         [self willChangeValueForKey:key];
-        const char *methodName = sel_getName(selector);
-        int nameLength = strlen(methodName);
-        char buffer[29] = {0};
-        strlcpy(buffer, kOriginalImplementationMethodNamePrefix, nameLength+strlen(kOriginalImplementationMethodNamePrefix));
-        strlcat(buffer, methodName, nameLength+strlen(kOriginalImplementationMethodNamePrefix));
-        SEL newForwardingSelector = sel_registerName(buffer);
-        [invocation setSelector:newForwardingSelector];
+        [invocation setSelector:NSKVOOriginalImplementationSelector(selector)];
         [invocation invoke];
         [self didChangeValueForKey:key];
         [key release];
@@ -1237,7 +1232,7 @@ static void NSKVOForwardInvocation(id self, SEL _cmd, NSInvocation *invocation)
             .super_class = class_getSuperclass(object_getClass(self))
 #endif
         };
-        (void)(void (*)(id, SEL))objc_msgSendSuper(&super, _cmd);
+        ((void (*)(struct objc_super *, SEL, NSInvocation *))objc_msgSendSuper)(&super, _cmd, invocation);
     }
 }
 
