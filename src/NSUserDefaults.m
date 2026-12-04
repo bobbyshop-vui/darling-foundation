@@ -13,9 +13,6 @@
 #import <Foundation/NSNotification.h>
 #import <Foundation/NSURL.h>
 #import <Foundation/NSKeyedArchiver.h>
-#import <Foundation/NSPropertyList.h>
-#import <Foundation/NSCharacterSet.h>
-#import <Foundation/NSData.h>
 #import "NSObjectInternal.h"
 #import <pthread.h>
 #include <stdlib.h>
@@ -52,6 +49,8 @@ static void initQueues() {
     if (standardDefaults == nil)
     {
         standardDefaults = [[NSUserDefaults alloc] init];
+        [standardDefaults setObject:[NSLocale preferredLanguages] forKey:@"AppleLanguages"];
+        [standardDefaults setObject:[[NSLocale systemLocale] languageCode] forKey:@"AppleLocale"];
     }
     pthread_mutex_unlock(&defaultsLock);
     return standardDefaults;
@@ -108,21 +107,9 @@ static void initQueues() {
     [super dealloc];
 }
 
-// Argument values that start with one of these characters (after leading white space) are
-// property lists (old-style or XML); anything else stays the string it was given.
 - (id) parseArgumentValue: (NSString *) value {
-    NSString *lead = [value stringByTrimmingCharactersInSet: [NSCharacterSet whitespaceAndNewlineCharacterSet]];
-    if ([lead length] == 0 || [@"({<\"[" rangeOfString: [lead substringToIndex: 1]].location == NSNotFound) {
-        return value;
-    }
-
-    NSData *data = [value dataUsingEncoding: NSUTF8StringEncoding];
-    id plist = [data length] != 0 ? [NSPropertyListSerialization propertyListWithData: data
-                                                                              options: NSPropertyListImmutable
-                                                                               format: NULL
-                                                                                error: NULL] : nil;
-    // a property list that does not parse sets nothing: the caller drops the argument
-    return plist;
+    // TODO: NSPropertyListSerialization
+    return value;
 }
 
 - (NSDictionary *) parseArguments {
@@ -131,45 +118,30 @@ static void initQueues() {
 
     NSUInteger count = [args count];
 
-    for (NSUInteger i = 1; i + 1 < count; i++) {
+    for (int i = 1; i + 1 < count; i++) {
         NSString *key = args[i];
         NSString *value = args[i + 1];
 
-        // "-Key value": the value is the next argument unless that starts with "-", in which
-        // case the key has no value and the scan goes on at that argument. Neither the key
-        // nor the value is trimmed ("--" and "-psn_..." are keys like any other).
         if (![key hasPrefix: @"-"] || [value hasPrefix: @"-"]) continue;
         key = [key substringFromIndex: 1];
+        key = [key stringByTrimmingCharactersInSet: [NSCharacterSet whitespaceAndNewlineCharacterSet]];
+        if ([key length] == 0) continue;
 
-        id parsed = [self parseArgumentValue: value];
-        if (parsed != nil) {
-            res[key] = parsed;
-        }
+        value = [value stringByTrimmingCharactersInSet: [NSCharacterSet whitespaceAndNewlineCharacterSet]];
+        res[key] = [self parseArgumentValue: value];
 
-        // Skip the value and move to the next pair.
+        // Skip the just parsed value and move to the next pair.
         i++;
     }
 
     return [res autorelease];
 }
 
-// one value of a volatile domain, without copying the domain as
-// -volatileDomainForName: does; AppKit reads defaults on every display pass.
-- (id) _volatileObjectForKey: (NSString *) key inDomain: (NSString *) domainName {
-    id value;
-
-    @synchronized (_volatileDomains) {
-        value = [_volatileDomains[domainName][key] retain];
-    }
-
-    return [value autorelease];
-}
-
 - (id)objectForKey:(NSString *)key
 {
     __block id value = nil;
 
-    value = [self _volatileObjectForKey: key inDomain: NSArgumentDomain];
+    value = [self volatileDomainForName: NSArgumentDomain][key];
     if (value != nil) {
         return value;
     }
@@ -181,7 +153,7 @@ static void initQueues() {
         return value;
     }
 
-    value = [self _volatileObjectForKey: key inDomain: NSRegistrationDomain];
+    value = [self volatileDomainForName: NSRegistrationDomain][key];
     return value;
 }
 
@@ -484,37 +456,28 @@ static void initQueues() {
 }
 
 - (NSArray *) persistentDomainNames {
-    NSArray *domains = (NSArray *) _CFPreferencesCreateDomainList(
-        kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+    CFStringRef userName = (CFStringRef) NSUserName();
+    NSArray *domains = (NSArray *) _CFPreferencesCreateDomainList(userName, kCFPreferencesAnyHost);
     return [domains autorelease];
 }
 
 - (NSDictionary *) persistentDomainForName: (NSString *) domainName {
-    CFPreferencesDomainRef domain = _CFPreferencesStandardDomain((CFStringRef) domainName,
-        kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
-    if (domain == NULL) {
-        return nil;
-    }
+    CFStringRef userName = (CFStringRef) NSUserName();
+    CFPreferencesDomainRef domain = _CFPreferencesStandardDomain((CFStringRef) domainName, userName, kCFPreferencesAnyHost);
     NSDictionary *res = (NSDictionary *) _CFPreferencesDomainDeepCopyDictionary(domain);
     return [res autorelease];
 }
 
 - (void) setPersistentDomain: (NSDictionary *) domain forName: (NSString *) domainName {
-    dispatch_sync(synchronizeQueue, ^{
-        CFArrayRef existingKeys = CFPreferencesCopyKeyList((CFStringRef) domainName,
-            kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
-        if (existingKeys != NULL) {
-            CFPreferencesSetMultiple(NULL, existingKeys, (CFStringRef) domainName,
-                kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
-        }
-        CFPreferencesSetMultiple((CFDictionaryRef) domain, NULL, (CFStringRef) domainName,
-            kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
-        if (existingKeys != NULL) {
-            CFRelease(existingKeys);
-        }
-        CFPreferencesSynchronize((CFStringRef) domainName,
-            kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
-    });
+    // Create a different defaults object.
+    NSUserDefaults *defaults = [[NSUserDefaults alloc] initWithSuiteName: domainName];
+
+    for (id key in [[defaults dictionaryRepresentation] allKeys]) {
+        [defaults removeObjectForKey: key];
+    }
+
+    [defaults registerDefaults: domain];
+    [defaults synchronize];
 
     // Post a notification on self.
     [[NSNotificationCenter defaultCenter] postNotificationName:NSUserDefaultsDidChangeNotification object:self userInfo:nil];
@@ -522,7 +485,11 @@ static void initQueues() {
 
 - (void) removePersistentDomainForName: (NSString *) domainName
 {
-    [self setPersistentDomain:@{} forName:domainName];
+    NSDictionary *defaultsDictionary = [self dictionaryRepresentation];
+    for (NSString *key in [defaultsDictionary allKeys]) {
+        [self removeObjectForKey:key];
+    }
+    [self synchronize];
 }
 
 - (void) addSuiteNamed: (NSString *) suiteName {
@@ -531,14 +498,6 @@ static void initQueues() {
 
 - (void) removeSuiteNamed: (NSString *) suiteName {
     CFPreferencesRemoveSuitePreferencesFromApp(kCFPreferencesCurrentApplication, (CFStringRef) suiteName);
-}
-
-- (BOOL)objectIsForcedForKey:(NSString *)key {
-    return CFPreferencesAppValueIsForced((CFStringRef)key, APP_NAME);
-}
-
-- (BOOL)objectIsForcedForKey:(NSString *)key inDomain:(NSString *)domain {
-    return CFPreferencesAppValueIsForced((CFStringRef)key, (CFStringRef)domain);
 }
 
 @end

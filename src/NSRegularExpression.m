@@ -10,9 +10,6 @@
 #import <Foundation/NSArray.h>
 #import <Foundation/NSCharacterSet.h>
 #import <Foundation/NSError.h>
-#import <Foundation/NSCoder.h>
-#import <Foundation/NSException.h>
-#import <Foundation/NSKeyedArchiver.h>
 #import <Foundation/NSDictionary.h>
 #import <Foundation/NSException.h>
 #import "NSErrorInternal.h"
@@ -65,19 +62,18 @@
             [self release];
             return nil;
         }
-        _pattern = [pattern copy];
-        _options = options;
-        // The pattern and options are reported as given; only the expression
-        // handed to ICU has its metacharacters escaped.
-        NSString *compiledPattern = _pattern;
         if ((options & NSRegularExpressionIgnoreMetacharacters) != 0)
         {
-            compiledPattern = [NSRegularExpression escapedPatternForString:_pattern];
+            _pattern = [[NSRegularExpression escapedPatternForString:pattern] copy];
+        }
+        else
+        {
+            _pattern = [pattern copy];
         }
 
         BOOL needsFree = NO;
-        int32_t len = (int32_t)[compiledPattern length];
-        const UChar *pat = CFStringGetCharactersPtr((CFStringRef)compiledPattern);
+        int32_t len = (int32_t)[_pattern length];
+        const UChar *pat = CFStringGetCharactersPtr((CFStringRef)_pattern);
         if (pat == NULL)
         {
             pat = malloc(sizeof(UChar) * len);
@@ -90,7 +86,7 @@
                 [self release];
                 return nil;
             }
-            [compiledPattern getCharacters:(unichar *)pat range:NSMakeRange(0, len)];
+            [pattern getCharacters:(unichar *)pat range:NSMakeRange(0, len)];
             needsFree = YES;
         }
         UParseError parse_err = { 0 };
@@ -142,38 +138,6 @@
     return self;
 }
 
-+ (BOOL)supportsSecureCoding
-{
-    return YES;
-}
-
-- (id)initWithCoder:(NSCoder *)coder
-{
-    if (![coder allowsKeyedCoding])
-    {
-        [self release];
-        return nil;
-    }
-    NSString *pattern = [coder decodeObjectOfClass:[NSString class] forKey:@"NSPattern"];
-    int64_t options = [coder decodeInt64ForKey:@"NSOptions"];
-    if (pattern == nil || options < 0)
-    {
-        [self release];
-        return nil;
-    }
-    return [self initWithPattern:pattern options:(NSRegularExpressionOptions)options error:NULL];
-}
-
-- (void)encodeWithCoder:(NSCoder *)coder
-{
-    if (![coder allowsKeyedCoding])
-    {
-        [NSException raise:NSInvalidArchiveOperationException format:@"NSRegularExpression can only be encoded by a keyed archiver."];
-    }
-    [coder encodeObject:_pattern forKey:@"NSPattern"];
-    [coder encodeInt64:(int64_t)_options forKey:@"NSOptions"];
-}
-
 - (void)dealloc
 {
     if (_internal)
@@ -181,17 +145,6 @@
         uregex_close(_internal);
     }
     [super dealloc];
-}
-
-// Explicit accessors: the 32-bit runtime does not synthesize properties.
-- (NSString *)pattern
-{
-    return _pattern;
-}
-
-- (NSRegularExpressionOptions)options
-{
-    return _options;
 }
 
 - (NSUInteger)numberOfCaptureGroups
@@ -247,14 +200,14 @@ static UBool enumerateFindProgressCallback(const void *context, int64_t matchInd
     UErrorCode error = U_ZERO_ERROR;
     uregex_setText(regexp, text, len, &error);
     matchBlock match = ^UBool(int32_t matchIndex) {
-        BOOL shouldStop = FALSE;
+        UBool shouldStop = FALSE;
         NSTextCheckingResult *result = nil;
         NSMatchingFlags flags = 0;
         block(result, flags, &shouldStop);
         return (UBool)!shouldStop;
     };
     findProgressBlock findProgress = ^UBool(int64_t matchIndex) {
-        BOOL shouldStop = TRUE;
+        UBool shouldStop = TRUE;
         NSMatchingFlags flags = NSMatchingProgress;
         NSTextCheckingResult *result = nil;
         block(result, flags, &shouldStop);

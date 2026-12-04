@@ -1,5 +1,4 @@
 #import <Foundation/NSObject.h>
-#import <Foundation/NSProgress.h>
 #import <pthread.h>
 #import <dispatch/dispatch.h>
 
@@ -27,7 +26,6 @@ FOUNDATION_EXPORT NSString * const NSInvocationOperationCancelledException;
 }
 
 @property NSQualityOfService qualityOfService;
-@property (copy) NSString *name;
 
 - (id)init;
 - (void)start;
@@ -37,8 +35,8 @@ FOUNDATION_EXPORT NSString * const NSInvocationOperationCancelledException;
 - (BOOL)isExecuting;
 - (BOOL)isFinished;
 - (BOOL)isConcurrent;
-@property (readonly, getter=isAsynchronous) BOOL asynchronous;
-@property (readonly, getter=isReady) BOOL ready;
+- (BOOL)isAsynchronous;
+- (BOOL)isReady;
 - (void)addDependency:(NSOperation *)op;
 - (void)removeDependency:(NSOperation *)op;
 - (NSArray *)dependencies;
@@ -49,6 +47,8 @@ FOUNDATION_EXPORT NSString * const NSInvocationOperationCancelledException;
 - (void)setCompletionBlock:(void (^)(void))block;
 #endif
 - (void)waitUntilFinished;
+- (NSString *)name;
+- (void)setName:(NSString *)name;
 - (double)threadPriority;
 - (void)setThreadPriority:(double)p;
 
@@ -62,8 +62,6 @@ FOUNDATION_EXPORT NSString * const NSInvocationOperationCancelledException;
 }
 
 #if NS_BLOCKS_AVAILABLE
-// Implemented by NSBlockOperation; expose it to Swift as BlockOperation(block:).
-- (instancetype)initWithBlock:(void (^)(void))block;
 + (id)blockOperationWithBlock:(void (^)(void))block;
 - (void)addExecutionBlock:(void (^)(void))block;
 - (NSArray *)executionBlocks;
@@ -85,7 +83,7 @@ FOUNDATION_EXPORT NSString * const NSInvocationOperationCancelledException;
 
 @class NSMutableArray, _NSOperationQueueInternal;
 
-@interface NSOperationQueue : NSObject <NSProgressReporting>
+@interface NSOperationQueue : NSObject
 {
     BOOL _suspended;
     NSString *_name;
@@ -105,24 +103,22 @@ FOUNDATION_EXPORT NSString * const NSInvocationOperationCancelledException;
 
 @property NSQualityOfService qualityOfService;
 
-@property (class, readonly, strong) NSOperationQueue *currentQueue;
-@property (class, readonly, strong) NSOperationQueue *mainQueue;
++ (id)currentQueue;
++ (id)mainQueue;
 - (void)addOperation:(NSOperation *)op;
 - (void)addOperations:(NSArray *)ops waitUntilFinished:(BOOL)wait;
 #if NS_BLOCKS_AVAILABLE
 - (void)addOperationWithBlock:(void (^)(void))block;
 #endif
-@property (readonly, copy) NSArray *operations;
-@property (readonly) NSUInteger operationCount;
-@property NSInteger maxConcurrentOperationCount;
-@property (getter=isSuspended) BOOL suspended;
-@property (copy) NSString *name;
-// The dispatch queue the operations run on (the main queue's for the main
-// operation queue); it can be set only while the queue has no operations.
-@property (assign) dispatch_queue_t underlyingQueue;
+- (NSArray *)operations;
+- (NSUInteger)operationCount;
+- (NSInteger)maxConcurrentOperationCount;
+- (void)setMaxConcurrentOperationCount:(NSInteger)cnt;
+- (void)setSuspended:(BOOL)b;
+- (BOOL)isSuspended;
+- (void)setName:(NSString *)n;
+- (NSString *)name;
 - (void)cancelAllOperations;
 - (void)waitUntilAllOperationsAreFinished;
-- (void)addBarrierBlock:(void (^)(void))barrier;
-@property (readonly, strong) NSProgress *progress;
 
 @end

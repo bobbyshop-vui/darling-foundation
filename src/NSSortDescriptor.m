@@ -10,9 +10,6 @@
 #import <Foundation/NSException.h>
 #import <Foundation/NSKeyValueCoding.h>
 #import <Foundation/NSSet.h>
-#import <Foundation/NSKeyedArchiver.h>
-#import <Foundation/NSCoder.h>
-#import <Foundation/NSString.h>
 #import <objc/runtime.h>
 #import <stdlib.h>
 
@@ -93,41 +90,11 @@ enum {
     return self;
 }
 
-+ (BOOL)supportsSecureCoding
-{
-    return YES;
-}
-
 - (id)initWithCoder:(NSCoder *)aDecoder
 {
-    if (![aDecoder allowsKeyedCoding])
-    {
-        // Sequence read by the older non-keyed archives (as found in old
-        // nibs holding array controllers): the key, the ascending flag, then
-        // the selector name. It does not depend on the class version.
-        NSString *nonKeyedKey = [[aDecoder decodeObject] retain];
-        char nonKeyedAscending = 0;
-        [aDecoder decodeValuesOfObjCTypes:"c", &nonKeyedAscending];
-        NSString *nonKeyedSelectorName = [aDecoder decodeObject];
-        SEL nonKeyedSelector = [nonKeyedSelectorName isKindOfClass:[NSString class]] ? NSSelectorFromString(nonKeyedSelectorName) : NULL;
-        self = [self initWithKey:nonKeyedKey ascending:nonKeyedAscending != 0 selector:nonKeyedSelector];
-        [nonKeyedKey release];
-        return self;
-    }
-    NSString *key = [aDecoder decodeObjectOfClass:[NSString class] forKey:@"NSKey"];
-    NSString *selectorName = [aDecoder decodeObjectOfClass:[NSString class] forKey:@"NSSelector"];
-    BOOL ascending = [aDecoder decodeBoolForKey:@"NSAscending"];
-    // Archived property-list values (strings, numbers, data) are not checked against the classes
-    // passed to -decodeObjectOfClass:forKey:, so their types are checked here.
-    if ((key != nil && ![key isKindOfClass:[NSString class]]) ||
-        (selectorName != nil && ![selectorName isKindOfClass:[NSString class]]))
-    {
-        [self release];
-        return nil;
-    }
-    // No selector name decodes as NULL, which initWithKey:ascending:selector: turns into compare:.
-    SEL selector = selectorName != nil ? NSSelectorFromString(selectorName) : NULL;
-    return [self initWithKey:key ascending:ascending selector:selector];
+#warning TODO https://code.google.com/p/apportable/issues/detail?id=254
+    [self release];
+    return nil;
 }
 
 - (void)dealloc
@@ -142,18 +109,7 @@ enum {
 
 - (void)encodeWithCoder:(NSCoder *)aCoder
 {
-    if ((_sortDescriptorFlags & NSSortDescriptorComparator) != 0)
-    {
-        [NSException raise:NSInvalidArchiveOperationException format:@"NSSortDescriptor using Blocks cannot be encoded."];
-    }
-    if (![aCoder allowsKeyedCoding])
-    {
-        [NSException raise:NSInvalidArchiveOperationException format:@"NSSortDescriptor can only be encoded by a keyed archiver."];
-    }
-    [aCoder encodeObject:_key forKey:@"NSKey"];
-    [aCoder encodeBool:(_sortDescriptorFlags & NSSortDescriptorAscending) != 0 forKey:@"NSAscending"];
-    [aCoder encodeObject:NSStringFromSelector(_selector) forKey:@"NSSelector"];
-    [aCoder encodeBool:NO forKey:@"NSReverseNullOrder"];
+#warning TODO https://code.google.com/p/apportable/issues/detail?id=254
 }
 
 - (id)copyWithZone:(NSZone *)zone

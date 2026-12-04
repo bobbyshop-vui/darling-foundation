@@ -60,18 +60,6 @@ NSString *const NSKeyedArchiveRootObjectKey = @"root";
 static dispatch_once_t archiverClassesOnce = 0L;
 static NSMutableDictionary *archiverClasses = nil;
 
-static void setOrRemoveClassName(NSMutableDictionary *map, NSString *codedName, Class cls)
-{
-    if (codedName != nil)
-    {
-        [map setObject:codedName forKey:(id<NSCopying>)cls];
-    }
-    else
-    {
-        [map removeObjectForKey:cls];
-    }
-}
-
 @implementation NSKeyedArchiver
 
 static NSString *escapeKey(NSString *key)
@@ -97,7 +85,7 @@ static NSString *escapeKey(NSString *key)
 static NSString *freshGenericKey(NSKeyedArchiver *archiver)
 {
     NSUInteger key = archiver->_genericKey++;
-    return [NSString stringWithFormat:@"$%lu", (unsigned long)key];
+    return [NSString stringWithFormat:@"$%d", key];
 }
 
 static BOOL raiseIfFinished(NSKeyedArchiver *archiver)
@@ -108,18 +96,6 @@ static BOOL raiseIfFinished(NSKeyedArchiver *archiver)
         return YES;
     }
     return NO;
-}
-
-// The name a class is archived under: the archiver's own mapping, then the
-// class-wide one, then the real class name.
-static NSString *codedClassName(NSKeyedArchiver *archiver, Class class)
-{
-    NSString *name = [archiver classNameForClass:class];
-    if (name == nil)
-    {
-        name = [[archiver class] classNameForClass:class];
-    }
-    return name != nil ? name : NSStringFromClass(class);
 }
 
 static void encodeFinalValue(NSKeyedArchiver *archiver, id value, NSString *key)
@@ -170,45 +146,6 @@ static CFKeyedArchiverUIDRef _NSKeyedArchiverUIDCreateCached(NSKeyedArchiver *ar
 #warning TODO find CFRelease point for UID cache
 }
 
-// Conditional references to an object that has not been encoded (yet) are written as $null and
-// remembered in _conditionals (object -> retained CFArray of [container, key] pairs). If the object
-// is later encoded unconditionally, the recorded keys are pointed at it.
-// Slots of objects that are being encoded hold this placeholder until their final value is
-// known. It is a distinct string instance, compared by identity, so that an archived string
-// whose contents are "$null" is not mistaken for an unresolved slot.
-static NSString *objectPlaceholder(void)
-{
-    static NSString *placeholder;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
-        placeholder = [[NSString alloc] initWithCharacters:(const unichar[]){'$', 'n', 'u', 'l', 'l'} length:5];
-    });
-    return placeholder;
-}
-
-static void resolveConditionalReferences(NSKeyedArchiver *archiver, id object, int uidIndex)
-{
-    CFArrayRef pending = NULL;
-    if (!CFDictionaryGetValueIfPresent(archiver->_conditionals, object, (const void **)&pending))
-    {
-        return;
-    }
-
-    CFKeyedArchiverUIDRef cka = _NSKeyedArchiverUIDCreateCached(archiver, uidIndex);
-    CFIndex count = CFArrayGetCount(pending);
-    for (CFIndex i = 0; i < count; i++)
-    {
-        NSArray *reference = (NSArray *)CFArrayGetValueAtIndex(pending, i);
-        [(NSMutableDictionary *)[reference objectAtIndex:0] setObject:(id)cka forKey:[reference objectAtIndex:1]];
-    }
-    CFRelease(cka);
-
-    CFRetain(pending);
-    CFDictionaryRemoveValue(archiver->_conditionals, object);
-    CFRelease(pending); // the reference held by _conditionals
-    CFRelease(pending);
-}
-
 static void _encodeObject(NSKeyedArchiver *archiver, id object, NSString *key)
 {
     BOOL visited = NO;
@@ -234,16 +171,10 @@ static void _encodeObject(NSKeyedArchiver *archiver, id object, NSString *key)
     }
 
     Class class = [object classForKeyedArchiver];
-    if (object != nil && [archiver requiresSecureCoding])
+    if ([archiver requiresSecureCoding])
     {
-        Class objectClass = [object class];
-        if (![object conformsToProtocol:@protocol(NSSecureCoding)] ||
-            ![objectClass respondsToSelector:@selector(supportsSecureCoding)] ||
-            ![objectClass supportsSecureCoding])
-        {
-            [NSException raise:NSInvalidArchiveOperationException
-                format:@"%@ does not support secure coding", NSStringFromClass(objectClass)];
-        }
+        // TODO secureCoding
+        DEBUG_BREAK();
     }
     int end = CFArrayGetCount((CFArrayRef)archiver->_objects);
     if (object == nil)
@@ -264,10 +195,13 @@ static void _encodeObject(NSKeyedArchiver *archiver, id object, NSString *key)
         }
         else
         {
-            CFArrayAppendValue((CFMutableArrayRef)archiver->_objects, objectPlaceholder()); // placeholder
+            if (CFDictionaryGetValueIfPresent(archiver->_conditionals, object, (const void **)&mapObject))
+            {
+                // TODO
+            }
+            CFArrayAppendValue((CFMutableArrayRef)archiver->_objects, @"$null"); // placeholder
             CFDictionarySetValue(archiver->_objRefMap, object, (const void *)end);
             uidIndex = end;
-            resolveConditionalReferences(archiver, object, uidIndex);
         }
         CFKeyedArchiverUIDRef cka = _NSKeyedArchiverUIDCreateCached(archiver, uidIndex);
         encodeFinalValue(archiver, (id)cka, key);
@@ -278,13 +212,11 @@ static void _encodeObject(NSKeyedArchiver *archiver, id object, NSString *key)
             return;
         }
 
-        // A string or data object is written as a plain property list value only when it archives
-        // as NSString or NSData itself; a mutable one (classForKeyedArchiver NSMutableString or
-        // NSMutableData) is written as an object of that class, so that it decodes mutable and is
-        // checked as that class. Observed on macOS 26.7.3: a mutable string archives as
-        // {$class: NSMutableString, NS.string: ...}. Test: tests/nskeyedarchiver-mutable-values.m
-        // in Darling's main repository.
-        if ([object isNSString__] && class == [NSString class])
+        //if ([archiver classNameForClass:class] == nil && [NSKeyedArchiver classNameForClass:class])
+        //{
+            // TODO
+        //}
+        if ([object isNSString__])
         {
             if ([object length] == 5)
             {
@@ -297,7 +229,7 @@ static void _encodeObject(NSKeyedArchiver *archiver, id object, NSString *key)
             }
 
         }
-        else if ([object isNSNumber__] || ([object isNSData__] && class == [NSData class]))
+        else if ([object isNSNumber__] || [object isNSData__])
         {
             CFArraySetValueAtIndex((CFMutableArrayRef)archiver->_objects, end, object);
             if (archiver->_delegate)
@@ -311,17 +243,7 @@ static void _encodeObject(NSKeyedArchiver *archiver, id object, NSString *key)
             [archiver->_containers addObject:dict];
             [dict release];
             NSUInteger count = CFArrayGetCount((CFArrayRef)archiver->_containers);
-            // The keys of values encoded without a key ($0, $1, ...) count from 0 in each object
-            NSUInteger savedGenericKey = archiver->_genericKey;
-            archiver->_genericKey = 0;
-            @try
-            {
-                [object encodeWithCoder:archiver];
-            }
-            @finally
-            {
-                archiver->_genericKey = savedGenericKey;
-            }
+            [object encodeWithCoder:archiver];
 
             BOOL inContainer = NO;
             if (CFDictionaryGetValueIfPresent(archiver->_objRefMap, class, (const void **)&mapObject))
@@ -336,7 +258,7 @@ static void _encodeObject(NSKeyedArchiver *archiver, id object, NSString *key)
                 {
                     // TODO
                 }
-                CFArrayAppendValue((CFMutableArrayRef)archiver->_objects, objectPlaceholder()); // Another placeholder
+                CFArrayAppendValue((CFMutableArrayRef)archiver->_objects, @"$null"); // Another placeholder $null
                 uidIndex = CFArrayGetCount((CFArrayRef)archiver->_objects) - 1;
                 CFDictionarySetValue(archiver->_objRefMap, class, (const void *)uidIndex);
             }
@@ -350,12 +272,14 @@ static void _encodeObject(NSKeyedArchiver *archiver, id object, NSString *key)
                 [archiver->_containers addObject:dict];
                 [dict release];
 
-                encodeFinalValue(archiver, codedClassName(archiver, class), @"$classname");
+                NSString *encodedClassName = [archiver classNameForClass:class] ?: NSStringFromClass(class);
+                encodeFinalValue(archiver, encodedClassName, @"$classname");
 
                 NSMutableArray *classes = [NSMutableArray new];
                 do
                 {
-                    CFArrayAppendValue((CFMutableArrayRef)classes, codedClassName(archiver, class));
+                    NSString *encodedSuperclassName = [archiver classNameForClass:class] ?: NSStringFromClass(class);
+                    CFArrayAppendValue((CFMutableArrayRef)classes, encodedSuperclassName);
                     class = [class superclass];
                 } 
                 while (class != nil);
@@ -375,7 +299,7 @@ static void _encodeObject(NSKeyedArchiver *archiver, id object, NSString *key)
                 for (;;)
                 {
                     id obj = CFArrayGetValueAtIndex((CFArrayRef)archiver->_objects, objectsIndex);
-                    if (obj == objectPlaceholder())
+                    if ([obj isNSString__] && [obj isEqualToString:@"$null"])
                     {
                         break;
                     }
@@ -389,80 +313,10 @@ static void _encodeObject(NSKeyedArchiver *archiver, id object, NSString *key)
     }
 }
 
-static unsigned long long conditionalSequence;
-
 static void encodeConditionalObject(NSKeyedArchiver *archiver, id object, NSString *key)
 {
-    id mapObject;
-    if (object != nil && CFDictionaryGetValueIfPresent(archiver->_objRefMap, object, (const void **)&mapObject))
-    {
-        // Already encoded unconditionally: reference it.
-        CFKeyedArchiverUIDRef cka = _NSKeyedArchiverUIDCreateCached(archiver, (int)mapObject);
-        encodeFinalValue(archiver, (id)cka, key);
-        CFRelease(cka);
-        return;
-    }
-
-    // Not (yet) part of the archive: encode nil for now.
-    CFKeyedArchiverUIDRef null = _NSKeyedArchiverUIDCreateCached(archiver, 0);
-    encodeFinalValue(archiver, (id)null, key);
-    CFRelease(null);
-
-    id container = [archiver->_containers lastObject];
-    if (object == nil || key == nil || ![container isKindOfClass:[NSMutableDictionary class]])
-    {
-        return;
-    }
-
-    CFMutableArrayRef pending = NULL;
-    if (!CFDictionaryGetValueIfPresent(archiver->_conditionals, object, (const void **)&pending))
-    {
-        pending = CFArrayCreateMutable(kCFAllocatorDefault, 0, &kCFTypeArrayCallBacks);
-        CFDictionarySetValue(archiver->_conditionals, object, pending); // takes the create reference
-    }
-    // The third element orders the references by when they were encoded.
-    NSNumber *sequence = [NSNumber numberWithUnsignedLongLong:__sync_add_and_fetch(&conditionalSequence, 1)];
-    NSArray *reference = [[NSArray alloc] initWithObjects:container, key, sequence, nil];
-    CFArrayAppendValue(pending, reference);
-    [reference release];
-}
-
-static void releaseConditionalReferences(const void *key, const void *value, void *context)
-{
-    CFRelease(value);
-}
-
-static void collectConditionalReferences(const void *key, const void *value, void *context)
-{
-    [(NSMutableArray *)context addObjectsFromArray:(NSArray *)value];
-}
-
-static NSComparisonResult compareConditionalReferences(NSArray *first, NSArray *second, void *context)
-{
-    return [[first objectAtIndex:2] compare:[second objectAtIndex:2]];
-}
-
-// QUIRK: a conditionally encoded object that is not encoded unconditionally anywhere in the archive
-// is written as a separate "$null" string object for each reference (not as the archive's nil entry).
-// Decoding reads such a reference as nil, so this is only visible in the archive. Not documented.
-// Evidence: black-box observation on macOS 26.7.3 and 10.14.4 (tier 2), probe
-// vd-upstream/mac-probes/maptable-conditional-null.m.
-// Test: test_quirk_weak_table_members_are_conditional in tests/maptable-archive-fixtures.m
-static void writeUnresolvedConditionals(NSKeyedArchiver *archiver)
-{
-    NSMutableArray *references = [NSMutableArray array];
-    CFDictionaryApplyFunction(archiver->_conditionals, collectConditionalReferences, references);
-    [references sortUsingFunction:compareConditionalReferences context:NULL];
-    for (NSArray *reference in references)
-    {
-        // A distinct instance, so that the property list writer cannot merge it with the nil entry
-        NSString *null = [[NSString alloc] initWithCharacters:(const unichar[]){'$', 'n', 'u', 'l', 'l'} length:5];
-        CFArrayAppendValue((CFMutableArrayRef)archiver->_objects, null);
-        CFKeyedArchiverUIDRef uid = _NSKeyedArchiverUIDCreateCached(archiver, (int)CFArrayGetCount((CFArrayRef)archiver->_objects) - 1);
-        [(NSMutableDictionary *)[reference objectAtIndex:0] setObject:(id)uid forKey:[reference objectAtIndex:1]];
-        CFRelease(uid);
-        [null release];
-    }
+#warning TODO
+    DEBUG_BREAK();
 }
 
 static void encodeBytes(NSKeyedArchiver *archiver, const uint8_t *buffer, NSUInteger len, NSString *key)
@@ -545,6 +399,10 @@ static void encodeDouble(NSKeyedArchiver *archiver, double d, NSString *key)
     dispatch_once(&archiverClassesOnce, ^{
             archiverClasses = [[NSMutableDictionary alloc] init];
         });
+    if (cls == Nil)
+    {
+        return nil;
+    }
     return [archiverClasses objectForKey:cls];
 }
 
@@ -553,21 +411,48 @@ static void encodeDouble(NSKeyedArchiver *archiver, double d, NSString *key)
     dispatch_once(&archiverClassesOnce, ^{
         archiverClasses = [[NSMutableDictionary alloc] init];
     });
-    setOrRemoveClassName(archiverClasses, codedName, cls);
+    if (cls == Nil)
+    {
+        return;
+    }
+    if (codedName == nil)
+    {
+        [archiverClasses removeObjectForKey:cls];
+    }
+    else
+    {
+        [archiverClasses setObject:codedName forKey:(id<NSCopying>)cls];
+    }
 }
 
 - (NSString *)classNameForClass:(Class)cls
 {
-    return [_classNameMap objectForKey:cls];
+    if (cls == Nil)
+    {
+        return nil;
+    }
+    NSString *className = [_classNameMap objectForKey:cls];
+    return className ?: [NSKeyedArchiver classNameForClass:cls];
 }
 
 - (void)setClassName:(NSString *)codedName forClass:(Class)cls
 {
+    if (cls == Nil)
+    {
+        return;
+    }
     if (_classNameMap == nil)
     {
         _classNameMap = [[NSMutableDictionary alloc] init];
     }
-    setOrRemoveClassName(_classNameMap, codedName, cls);
+    if (codedName == nil)
+    {
+        [_classNameMap removeObjectForKey:cls];
+    }
+    else
+    {
+        [_classNameMap setObject:codedName forKey:(id<NSCopying>)cls];
+    }
 }
 
 + (BOOL)archiveRootObject:(id)rootObject toFile:(NSString *)path
@@ -614,8 +499,7 @@ static void encodeDouble(NSKeyedArchiver *archiver, double d, NSString *key)
             data_invalid = YES;
         }
         
-        else if (![[object class] respondsToSelector:@selector(supportsSecureCoding)] ||
-                 ![[object class] supportsSecureCoding]) {
+        else if (![[object class] supportsSecureCoding]) {
             [child_info
              setObject: [NSString stringWithFormat:@"%@ %@ %@",
                          [object className],
@@ -631,17 +515,7 @@ static void encodeDouble(NSKeyedArchiver *archiver, double d, NSString *key)
     
     if (!data_invalid) {
         @try {
-            NSMutableData *data = [NSMutableData data];
-            NSKeyedArchiver *archiver = [[NSKeyedArchiver alloc] initForWritingWithMutableData:data];
-            @try {
-                [archiver setRequiresSecureCoding:requiresSecureCoding];
-                [archiver encodeObject:object forKey:NSKeyedArchiveRootObjectKey];
-                [archiver finishEncoding];
-                return data;
-            }
-            @finally {
-                [archiver release];
-            }
+            return [NSKeyedArchiver archivedDataWithRootObject:object];
         }
         
         @catch (NSException *exception) {
@@ -695,9 +569,8 @@ static void encodeDouble(NSKeyedArchiver *archiver, double d, NSString *key)
 
 - (id)initRequiringSecureCoding:(BOOL)requiringSecureCoding
 {
-    self = [self init];
-    if (self) [self setRequiresSecureCoding:requiringSecureCoding];
-    return self;
+#warning TODO: [NSKeyedArchiver initRequiringSecureCoding:]
+    return [self init];
 }
 
 -(NSData *)encodedData
@@ -763,11 +636,10 @@ static void _release(CFAllocatorRef allocator, const void *value)
 - (void)dealloc
 {
     CFRelease(_stream);
-    [_classNameMap release];
     [_containers release];
     [_objects release];
+    [_classNameMap release];
     CFRelease(_objRefMap);
-    CFDictionaryApplyFunction(_conditionals, releaseConditionalReferences, NULL);
     CFRelease(_conditionals);
     if (_visited != nil)
     {
@@ -900,14 +772,6 @@ static size_t _encodeValueOfObjCType(NSKeyedArchiver *self, const char *type, co
             int i = c;
             encodeInt(self, i, freshGenericKey(self));
             return sizeof(char);
-        }
-
-        case _C_BOOL:
-        {
-            // A C99 bool is archived as a boolean value, not as an integer (macOS 26.7.3 does the same).
-            // Test: tests/keyed-archiver-objc-bool.m
-            encodeBool(self, *(bool *)addr, freshGenericKey(self));
-            return sizeof(bool);
         }
 
         case _C_SHT:
@@ -1303,8 +1167,6 @@ static size_t _encodeValueOfObjCType(NSKeyedArchiver *self, const char *type, co
     }
 
     _flags |= NSArchiverFinished;
-
-    writeUnresolvedConditionals(self);
 
     NSInteger value = NSKeyedArchiverPlistVersion;
     CFNumberRef version = CFNumberCreate(NULL, kCFNumberSInt32Type, &value);

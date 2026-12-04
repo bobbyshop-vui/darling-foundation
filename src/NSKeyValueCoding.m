@@ -9,10 +9,8 @@
 #import "NSKeyValueCollectionProxies.h"
 #import <Foundation/NSException.h>
 #import "NSKeyValueAccessor.h"
-#import <Foundation/NSOrderedSet.h>
 #import <Foundation/NSSet.h>
 #import <Foundation/NSString.h>
-#import <Foundation/NSNull.h>
 #import <libkern/OSAtomic.h>
 #import <objc/runtime.h>
 
@@ -34,24 +32,6 @@ NSString *const NSUnionOfSetsKeyValueOperator = @"unionOfSets";
 static NSString *const NSTargetObjectUserInfoKey = @"NSTargetObjectUserInfoKey";
 static NSString *const NSUnknownUserInfoKey = @"NSUnknownUserInfoKey";
 
-@implementation NSOrderedSet (NSKeyValueCodingValueForKey)
-
-- (id)valueForKey:(id)key
-{
-    // A nil result leaves no entry and the result holds no duplicates, as documented.
-    // GUESS: the members' order is kept and a duplicate collapses into its first occurrence; the documentation says neither.
-    NSMutableOrderedSet *values = [NSMutableOrderedSet orderedSetWithCapacity:[self count]];
-    for (id member in self)
-    {
-        id value = [member valueForKey:key];
-        if (value)
-            [values addObject:value];
-    }
-    return [NSOrderedSet orderedSetWithOrderedSet:values];
-}
-
-@end
-
 @implementation NSObject (NSKeyValueCoding)
 
 + (BOOL)accessInstanceVariablesDirectly
@@ -71,11 +51,6 @@ static NSString *const NSUnknownUserInfoKey = @"NSUnknownUserInfoKey";
 - (void)setValue:(id)value forUndefinedKey:(NSString *)key
 {
     [NSException raise:NSUnknownKeyException format:@"%@ is not key value coding compliant for the key %@", self, key];
-}
-
-- (void)setNilValueForKey:(NSString *)key
-{
-    [NSException raise:NSInvalidArgumentException format:@"[<%@ %p> setNilValueForKey]: could not set nil as the value for the key %@.", NSStringFromClass([self class]), self, key];
 }
 
 - (id)valueForKey:(id)key
@@ -224,8 +199,7 @@ static NSString *const NSUnknownUserInfoKey = @"NSUnknownUserInfoKey";
     NSMutableDictionary *values = [[NSMutableDictionary alloc] init];
     for (NSString *key in keys)
     {
-        id value = [self valueForKey:key];
-        values[key] = value ?: [NSNull null];
+        values[key] = [self valueForKey:key];
     }
     return [values autorelease];
 }
@@ -235,18 +209,6 @@ static NSString *const NSUnknownUserInfoKey = @"NSUnknownUserInfoKey";
     for (NSString *key in keyedValues)
     {
         [self setValue:keyedValues[key] forKey:key];
-    }
-}
-
-@end
-
-@implementation NSOrderedSet (NSKeyValueCodingSetValue)
-
-- (void)setValue:(id)value forKey:(id)key
-{
-    for (id member in self)
-    {
-        [member setValue:value forKey:key];
     }
 }
 

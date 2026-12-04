@@ -44,9 +44,8 @@ typedef enum {
 
 @property NSQualityOfService qualityOfService;
 
-@property (class, readonly, retain) NSThread *currentThread;
++ (NSThread *)currentThread;
 + (void)detachNewThreadSelector:(SEL)selector toTarget:(id)target withObject:(id)argument;
-+ (void)detachNewThreadWithBlock:(void (^)(void))block API_AVAILABLE(macos(10.12), ios(10.0));
 + (BOOL)isMultiThreaded;
 + (void)sleepUntilDate:(NSDate *)date;
 + (void)sleepForTimeInterval:(NSTimeInterval)ti;
@@ -55,19 +54,19 @@ typedef enum {
 + (BOOL)setThreadPriority:(double)p;
 + (NSArray *)callStackReturnAddresses;
 + (NSArray *)callStackSymbols;
-@property (class, readonly) BOOL isMainThread;
-@property (class, readonly, retain) NSThread *mainThread;
++ (BOOL)isMainThread;
++ (NSThread *)mainThread;
 - (id)init;
 - (id)initWithTarget:(id)target selector:(SEL)selector object:(id)argument;
-- (instancetype)initWithBlock:(void (^)(void))block API_AVAILABLE(macos(10.12), ios(10.0));
-@property (readonly, retain) NSMutableDictionary *threadDictionary;
+- (instancetype)initWithBlock:(void (^)(void))block;
+- (NSMutableDictionary *)threadDictionary;
 - (double)threadPriority;
 - (void)setThreadPriority:(double)p;
 - (void)setName:(NSString *)n;
 - (NSString *)name;
 - (NSUInteger)stackSize;
 - (void)setStackSize:(NSUInteger)s;
-@property (readonly) BOOL isMainThread;
+- (BOOL)isMainThread;
 - (BOOL)isExecuting;
 - (BOOL)isFinished;
 - (BOOL)isCancelled;

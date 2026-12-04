@@ -203,18 +203,11 @@ static OSSpinLock registryLock = OS_SPINLOCK_INIT;
     return [NSNumber numberWithBool:!val];
 }
 
-// Negation is its own inverse; without this a binding writing back through
-// NSNegateBoolean stored the un-negated value.
-- (id)reverseTransformedValue:(id)value
-{
-    return [self transformedValue:value];
-}
-
 @end
 
 @implementation _NSIsNilTransformer
 
-+ (BOOL)allowsReverseTransformation
++ (BOOL)supportsReverseTransformation
 {
     return NO;
 }
@@ -233,7 +226,7 @@ static OSSpinLock registryLock = OS_SPINLOCK_INIT;
 
 @implementation _NSIsNotNilTransformer
 
-+ (BOOL)allowsReverseTransformation
++ (BOOL)supportsReverseTransformation
 {
     return NO;
 }

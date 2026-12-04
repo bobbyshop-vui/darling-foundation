@@ -84,7 +84,7 @@ static NSString * const NSUUIDBytesKey = @"NS.uuidbytes";
     }
 
     NSUInteger decodedLength;
-    const uint8_t *uuidBytes = [aDecoder decodeBytesForKey:NSUUIDBytesKey returnedLength:&decodedLength];
+    const char *uuidBytes = [aDecoder decodeBytesForKey:NSUUIDBytesKey returnedLength:&decodedLength];
     if (decodedLength == sizeof(uuid_t))
     {
         return [self initWithUUIDBytes:uuidBytes];

@@ -13,7 +13,6 @@ CF_PRIVATE
     NSFileAttributes *directoryAttributes;
     NSString *pathToLastReportedItem;
     NSUInteger depth;
-    NSUInteger lastLevel;
     BOOL cross;
     char _padding[3];
 }
@@ -36,8 +35,6 @@ CF_PRIVATE
     CFURLEnumeratorRef _enumerator;
     BOOL (^_errorHandler)(NSURL *url, NSError *error);
     BOOL shouldContinue;
-    NSURL *_pendingErrorURL;
-    NSError *_pendingError;
 }
 
 @property (copy) BOOL (^errorHandler)(NSURL *url, NSError *error);

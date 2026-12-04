@@ -4,7 +4,7 @@
 typedef struct RangeList RangeList;
 typedef struct NSIndexSetCache NSIndexSetCache;
 
-@interface NSIndexSet : NSObject <NSCopying, NSMutableCopying, NSSecureCoding>
+@interface NSIndexSet : NSObject <NSCopying, NSMutableCopying, NSCoding>
 {
 @package
     struct {

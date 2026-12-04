@@ -8,7 +8,6 @@
 #import <dispatch/dispatch.h>
 #import <CoreFoundation/CFBundle.h>
 #import <CoreFoundation/CFBundlePriv.h>
-#import <CoreFoundation/CFPropertyList.h>
 #import <objc/runtime.h>
 #import <Foundation/NSArray.h>
 #import <Foundation/NSString.h>
@@ -23,8 +22,6 @@ NSString *const NSLoadedClasses = @"NSLoadedClasses";
 
 static NSMutableDictionary *bundlesByIdentifier = nil;
 static NSBundle *mainBundle = nil;
-// Keyed by the Class pointer itself: an NSDictionary would copy its keys, and a Swift class that
-// does not inherit from NSObject (SwiftPM's resource BundleFinder, for one) cannot be copied.
 static NSMutableDictionary *classToBundle = nil;
 static NSMutableDictionary<NSString *, NSBundle *> *bundlesByPath = nil;
 static NSMutableDictionary<NSString *, NSBundle *> *frameworkBundlesByPath = nil;
@@ -103,7 +100,7 @@ static NSString* frameworkPathForPath(NSString *filePath) {
     static dispatch_once_t once = 0L;
     dispatch_once(&once, ^{
         bundlesByIdentifier = [[NSMutableDictionary alloc] init];
-        classToBundle = (NSMutableDictionary *) CFDictionaryCreateMutable(NULL, 0, NULL, &kCFTypeDictionaryValueCallBacks);
+        classToBundle = [[NSMutableDictionary alloc] init];
         bundlesByPath = [NSMutableDictionary new];
         frameworkBundlesByPath = [NSMutableDictionary new];
         otherBundlesByPath = [NSMutableDictionary new];
@@ -214,14 +211,12 @@ static NSString* frameworkPathForPath(NSString *filePath) {
 
 + (NSBundle *)bundleForClass:(Class)aClass
 {
-    // Not [aClass respondsToSelector:]: a root class (a Swift class with no superclass, say) has no
-    // NSObject methods to send.
-    if (aClass != Nil && class_respondsToSelector(object_getClass(aClass), @selector(bundleForClass))) {
-        return [aClass bundleForClass];
+    if ([aClass respondsToSelector: @selector(bundleForClass)]) {
+        return [aClass performSelector:@selector(bundleForClass)];
     }
 
     @synchronized (classToBundle) {
-        NSBundle *bundle = (NSBundle *) CFDictionaryGetValue((CFDictionaryRef) classToBundle, aClass);
+        NSBundle *bundle = classToBundle[aClass];
         if (bundle != nil) {
             return bundle;
         }
@@ -251,7 +246,7 @@ static NSString* frameworkPathForPath(NSString *filePath) {
     NSBundle *bundle = [self bundleWithPath:filePath];
 
     @synchronized (classToBundle) {
-        if (bundle != nil) CFDictionarySetValue((CFMutableDictionaryRef) classToBundle, aClass, bundle);
+        classToBundle[aClass] = bundle;
     }
 
     return bundle;
@@ -259,11 +254,8 @@ static NSString* frameworkPathForPath(NSString *filePath) {
 
 + (NSBundle *)bundleWithIdentifier:(NSString *)identifier
 {
-    // The main bundle is never put in the tables by -initWithURL:, and a second NSBundle for the
-    // same location can be, so it is checked before them.
-    NSBundle *main = [self mainBundle];
-    if (main != nil && [[main bundleIdentifier] isEqual:identifier]) {
-        return main;
+    if (identifier == nil) {
+        return nil;
     }
 
     NSBundle *bundle = nil;
@@ -275,19 +267,15 @@ static NSString* frameworkPathForPath(NSString *filePath) {
         return [bundle autorelease];
     }
 
-    // No NSBundle exists for it yet, but CoreFoundation also finds the bundles of frameworks that
-    // dyld has loaded. Creating the NSBundle for the one it found registers its identifier. No
-    // NSBundle lock is held here: creating a bundle takes the path table lock and then the
-    // identifier table lock.
+    // Dyld can load a framework before Foundation creates its NSBundle.
     CFBundleRef cfBundle = CFBundleGetBundleWithIdentifier((CFStringRef)identifier);
     if (cfBundle == NULL) {
         return nil;
     }
-    CFRetain(cfBundle);
+
     NSURL *url = (NSURL *)CFBundleCopyBundleURL(cfBundle);
     bundle = url != nil ? [self bundleWithURL:url] : nil;
     [url release];
-    CFRelease(cfBundle);
     return bundle;
 }
 
@@ -410,6 +398,41 @@ static void __NSBundleMainBundleDealloc()
     return [(NSURL *)CFBundleCopyResourceURLForLocalization(_cfBundle, (CFStringRef)name, (CFStringRef)ext, (CFStringRef)subpath, (CFStringRef)localizationName) autorelease];
 }
 
++ (NSString *)pathForResource:(NSString *)name ofType:(NSString *)ext inDirectory:(NSString *)bundlePath
+{
+    NSBundle *bundle = [NSBundle bundleWithPath:bundlePath];
+    return [bundle pathForResource:name ofType:ext];
+}
+
++ (NSArray *)pathsForResourcesOfType:(NSString *)ext inDirectory:(NSString *)bundlePath
+{
+    NSBundle *bundle = [NSBundle bundleWithPath:bundlePath];
+    if (bundle == nil)
+    {
+        return [NSArray array];
+    }
+    return [bundle pathsForResourcesOfType:ext inDirectory:nil];
+}
+
+// NSImage is provided by AppKit, which Foundation cannot link against, so the
+// image is created through the runtime when AppKit is loaded.
+- (id)imageForResource:(NSString *)name
+{
+    Class imageClass = NSClassFromString(@"NSImage");
+    if (imageClass == Nil || ![self respondsToSelector:@selector(pathForImageResource:)])
+    {
+        return nil;
+    }
+    NSString *path = [self performSelector:@selector(pathForImageResource:) withObject:name];
+    if (path == nil)
+    {
+        return nil;
+    }
+    id image = [imageClass alloc];
+    image = [image performSelector:@selector(initByReferencingFile:) withObject:path];
+    return [image autorelease];
+}
+
 - (NSString *)pathForResource:(NSString *)name ofType:(NSString *)ext
 {
     return [[self URLForResource:name withExtension:ext subdirectory:nil] path];
@@ -451,20 +474,6 @@ static void __NSBundleMainBundleDealloc()
 - (NSArray *)URLsForResourcesWithExtension:(NSString *)ext subdirectory:(NSString *)subpath localization:(NSString *)localizationName
 {
     return [(NSArray *)CFBundleCopyResourceURLsOfTypeForLocalization(_cfBundle, (CFStringRef)ext, (CFStringRef)subpath, (CFStringRef)localizationName) autorelease];
-}
-
-+ (NSArray *)pathsForResourcesOfType:(NSString *)ext inDirectory:(NSString *)bundlePath
-{
-    NSMutableArray *matches = [NSMutableArray array];
-    NSArray *files = [[NSFileManager defaultManager] contentsOfDirectoryAtPath:bundlePath error:NULL];
-    for (NSString *file in files)
-    {
-        if (ext == nil || [[file pathExtension] caseInsensitiveCompare:ext] == NSOrderedSame)
-        {
-            [matches addObject:[bundlePath stringByAppendingPathComponent:file]];
-        }
-    }
-    return matches;
 }
 
 - (NSArray *)pathsForResourcesOfType:(NSString *)ext inDirectory:(NSString *)subpath
@@ -706,20 +715,6 @@ static void __NSBundleMainBundleDealloc()
     return [(NSString *)CFBundleCopyLocalizedString(_cfBundle, (CFStringRef)key, (CFStringRef)value, (CFStringRef)tableName) autorelease];
 }
 
-- (NSDictionary *)localizedStringsForTable:(NSString *)tableName localization:(NSString *)localizationName
-{
-    if ([tableName length] == 0)
-        tableName = @"Localizable";
-
-    // QUIRK: a table or localization the bundle lacks yields an empty dictionary: neither nil nor
-    // a fallback to the search-list localization. Not documented; the method is private API.
-    // Evidence: black-box observation on macOS 27, arm64 (tier 2),
-    // vd-upstream/mac-probes/nsbundle-strings-for-table.m.
-    // Test: tests/nsbundle-localized-strings-for-table.m (missing localization, absent table).
-    CFDictionaryRef table = CFBundleCopyLocalizedStringTableForLocalization(_cfBundle, (CFStringRef)tableName, (CFStringRef)localizationName);
-    return [(NSDictionary *)table autorelease];
-}
-
 - (id)objectForInfoDictionaryKey:(NSString *)key
 {
     return (id)CFBundleGetValueForInfoDictionaryKey(_cfBundle, (CFStringRef)key);
@@ -774,8 +769,7 @@ static void __NSBundleMainBundleDealloc()
     {
         *error = nil;
     }
-    // Already-loaded code counts as success, as on macOS.
-    Boolean loaded = true;
+    Boolean loaded = false;
     // synchronize this entire block to prevent simultaneous loads
     @synchronized(self)
     {

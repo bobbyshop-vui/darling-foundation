@@ -2,11 +2,10 @@
 #import <Foundation/NSRange.h>
 #import <Foundation/NSEnumerator.h>
 #import <Foundation/NSArray.h>
-#import <Foundation/NSOrderedCollectionDifference.h>
 
 @class NSArray, NSIndexSet, NSLocale, NSSet, NSString;
 
-@interface NSOrderedSet<__covariant ObjectType> : NSObject <NSCopying, NSMutableCopying, NSSecureCoding, NSFastEnumeration>
+@interface NSOrderedSet : NSObject <NSCopying, NSMutableCopying, NSSecureCoding, NSFastEnumeration>
 
 + (instancetype)orderedSet;
 + (instancetype)orderedSetWithObject:(id)object;
@@ -70,7 +69,7 @@
 
 @end
 
-@interface NSMutableOrderedSet<ObjectType> : NSOrderedSet<ObjectType>
+@interface NSMutableOrderedSet : NSOrderedSet
 
 - (void)insertObject:(id)object atIndex:(NSUInteger)idx;
 - (void)removeObjectAtIndex:(NSUInteger)idx;
@@ -104,22 +103,5 @@
 + (instancetype)orderedSetWithCapacity:(NSUInteger)capacity;
 - (instancetype)initWithCapacity:(NSUInteger)capacity;
 - (instancetype)init;
-
-@end
-
-NS_SWIFT_UNAVAILABLE("NSOrderedSet diffing methods are not available in Swift, use Collection.difference(from:) instead")
-@interface NSOrderedSet<ObjectType> (NSOrderedSetDiffing)
-
-- (NSOrderedCollectionDifference<ObjectType> *)differenceFromOrderedSet:(NSOrderedSet<ObjectType> *)other withOptions:(NSOrderedCollectionDifferenceCalculationOptions)options usingEquivalenceTest:(BOOL (NS_NOESCAPE ^)(ObjectType obj1, ObjectType obj2))block;
-- (NSOrderedCollectionDifference<ObjectType> *)differenceFromOrderedSet:(NSOrderedSet<ObjectType> *)other withOptions:(NSOrderedCollectionDifferenceCalculationOptions)options;
-- (NSOrderedCollectionDifference<ObjectType> *)differenceFromOrderedSet:(NSOrderedSet<ObjectType> *)other;
-- (NSOrderedSet<ObjectType> *)orderedSetByApplyingDifference:(NSOrderedCollectionDifference<ObjectType> *)difference;
-
-@end
-
-NS_SWIFT_UNAVAILABLE("NSMutableOrderedSet diffing methods are not available in Swift")
-@interface NSMutableOrderedSet<ObjectType> (NSMutableOrderedSetDiffing)
-
-- (void)applyDifference:(NSOrderedCollectionDifference<ObjectType> *)difference;
 
 @end

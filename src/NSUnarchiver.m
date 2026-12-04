@@ -29,6 +29,12 @@ static NSMutableDictionary<NSString*,NSString*>* globalClassNameMap;
 
 static const char* uniqueString(const char* str);
 
+// An array without elements has no storage, so the caller may pass NULL for it.
+static BOOL isEmptyArrayType(const char *type)
+{
+    return type[0] == '[' && type[1] == '0' && (type[2] < '0' || type[2] > '9');
+}
+
 @implementation NSUnarchiver
 
 + (id)unarchiveObjectWithFile:(NSString *)path
@@ -98,8 +104,8 @@ static const char* uniqueString(const char* str);
 
 - (id)initForReadingWithData:(NSData*)data
 {
-    NSParameterAssert(data.length > 0);
-    
+    // Empty data has no header, so there's nothing to read. Xcode saved text
+    // indexes like that when NSArchiver didn't write anything.
     if(self = [super init])
     {
         _data = [data copy];
@@ -108,7 +114,10 @@ static const char* uniqueString(const char* str);
         _sharedStrings = [[NSMutableArray alloc] init];
         _versionByClassName = [[NSMutableDictionary alloc] init];
         if(![self readHeader])
+        {
+            [self release];
             return nil;
+        }
     }
     return self;
 }
@@ -650,7 +659,7 @@ static const char* uniqueString(const char* str);
 - (BOOL)readType:(const char*)type data:(void*)data outType:(const char**)outType
 {
     NSParameterAssert(type);
-    NSParameterAssert(data);
+    NSParameterAssert(data || isEmptyArrayType(type));
     
     BOOL rv = TRUE;
     char ch = type[0];
@@ -911,7 +920,7 @@ static BOOL typesAreCompatible(const char *archived, const char *requested)
 - (void)decodeValueOfObjCType:(const char*)type at:(void*)data
 {
     NSParameterAssert(type);
-    NSParameterAssert(data);
+    NSParameterAssert(data || isEmptyArrayType(type));
     
     // Make sure that even under iOS BOOLs are read with 'c' type.
     if(strcmp(type, @encode(BOOL)) == 0)

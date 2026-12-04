@@ -13,13 +13,8 @@
 #import <Foundation/NSData.h>
 #import "NSObjectInternal.h"
 #import <stdlib.h>
-#import <pwd.h>
-#import <unistd.h>
 
 @implementation NSString (NSStringPathExtensions)
-
-// Implemented in NSString.m.
-@dynamic stringByResolvingSymlinksInPath;
 
 + (NSString *)pathWithComponents:(NSArray *)components
 {
@@ -78,31 +73,12 @@
 
 - (NSString *)lastPathComponent
 {
-    // Scanned from the end instead of splitting the whole path: the last component is asked for by
-    // sorting and filtering code once per comparison, and the split array and strings add up.
-    NSUInteger end = [self length];
-    while (end > 1 && [self characterAtIndex:end - 1] == PATH_SEP)
-    {
-        end--;
-    }
-
-    if (end == 0)
+    if ([self length] == 0)
     {
         return @"";
     }
-
-    if (end == 1 && [self characterAtIndex:0] == PATH_SEP)
-    {
-        return NSPathSep;
-    }
-
-    NSUInteger start = end;
-    while (start > 0 && [self characterAtIndex:start - 1] != PATH_SEP)
-    {
-        start--;
-    }
-
-    return [self substringWithRange:NSMakeRange(start, end - start)];
+    
+    return [[self pathComponents] lastObject];
 }
 
 - (NSString *)stringByDeletingLastPathComponent
@@ -415,13 +391,9 @@ NSString *NSHomeDirectory(void)
     static dispatch_once_t once = 0L;
     static NSString *path = nil;
     dispatch_once(&once, ^{
-        // HOME when it is set; without it (an application LaunchServices launches can run without one), the user's
-        // home directory from the user database, as on macOS
         const char* home = getenv("HOME");
-        if (!home) {
-            struct passwd* pw = getpwuid(getuid());
-            home = (pw != NULL && pw->pw_dir != NULL) ? pw->pw_dir : "/";
-        }
+        if (!home)
+            home = "/";
         path = [[NSString alloc] initWithUTF8String:home];
     });
     return path;
@@ -464,36 +436,38 @@ extern NSSearchPathEnumerationState NSGetNextSearchPathEnumeration(NSSearchPathE
 
 NSArray *NSSearchPathForDirectoriesInDomains(NSSearchPathDirectory directory, NSSearchPathDomainMask domainMask, BOOL expandTilde)
 {
+    // Only NSUserDomain is supported on iOS
+    if (!(domainMask & NSUserDomainMask))
+    {
+        return @[];
+    }
     static dispatch_once_t once = 0L;
     static NSMutableDictionary *searchPaths = nil;
     dispatch_once(&once, ^{
         searchPaths = [[NSMutableDictionary alloc] init];
     });
     NSUInteger key = directory | (domainMask << 8) | (expandTilde ? (1 << 7) : 0);
-    NSArray *paths = nil;
-    @synchronized(searchPaths)
+    NSArray *paths = searchPaths[@(key)];
+    if (paths == nil)
     {
-        paths = [searchPaths[@(key)] retain];
-        if (paths == nil)
+        NSMutableArray *items = [[NSMutableArray alloc] init];
+        NSSearchPathEnumerationState state = NSStartSearchPathEnumeration(directory, domainMask);
+        uint8_t path[PATH_MAX];
+        while ((state = NSGetNextSearchPathEnumeration(state, path)))
         {
-            NSMutableArray *items = [[NSMutableArray alloc] init];
-            NSSearchPathEnumerationState state = NSStartSearchPathEnumeration(directory, domainMask);
-            uint8_t path[PATH_MAX];
-            while ((state = NSGetNextSearchPathEnumeration(state, (char *)path)))
+            if (expandTilde && path[0] == PATH_HOME)
             {
-                if (expandTilde && path[0] == PATH_HOME)
-                {
-                    [items addObject:[NSHomeDirectory() stringByAppendingPathComponent:[NSString stringWithUTF8String:(const char *)&path[1]]]];
-                }
-                else
-                {
-                    [items addObject:[NSString stringWithUTF8String:(const char *)path]];
-                }
+                [items addObject:[NSHomeDirectory() stringByAppendingPathComponent:[NSString stringWithUTF8String:&path[1]]]];
             }
-            paths = [items copy];
-            [items release];
-            searchPaths[@(key)] = paths;
+            else
+            {
+                [items addObject:[NSString stringWithUTF8String:path]];
+            }
         }
+        paths = [items copy];
+        [items release];
+        searchPaths[@(key)] = paths;
+        [paths release];
     }
-    return [paths autorelease]; // cached
+    return paths; // cached
 }

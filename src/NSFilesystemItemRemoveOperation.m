@@ -5,16 +5,13 @@
 //  Copyright (c) 2014 Apportable. All rights reserved.
 //
 
-#import "_NSFileErrors.h"
 #import "NSFilesystemItemRemoveOperation.h"
 #import <ftw.h>
-#import <sys/stat.h>
 #import <errno.h>
 #import <unistd.h>
 #import <stdlib.h>
 #import <stdio.h>
 #import <Foundation/NSError.h>
-#import <Foundation/FoundationErrors.h>
 
 @implementation NSFilesystemItemRemoveOperation
 
@@ -25,7 +22,14 @@
 
 + (NSError *)_errorWithErrno:(int)err atPath:(NSString *)path
 {
-    return _NSFileRemoveErrorWithErrno(err, path);
+    NSDictionary *info = nil;
+    if (path != nil)
+    {
+        info = @{
+            NSFilePathErrorKey: path
+        };
+    }
+    return [NSError errorWithDomain:NSPOSIXErrorDomain code:err userInfo:info];
 }
 
 - (id)initWithPath:(NSString *)path
@@ -68,17 +72,7 @@ static int NSFilesystemItemRemoveOperationFunction(const char *path, const struc
         return 0;
     }
 
-    // nftw reports a directory it cannot read (it has no entries to remove first) with this flag
-    int err;
-    if (flags == FTW_DNR)
-    {
-        errno = EACCES;
-        err = -1;
-    }
-    else
-    {
-        err = remove(path);
-    }
+    int err = remove(path);
 
     if (err != 0)
     {
@@ -102,27 +96,16 @@ static int NSFilesystemItemRemoveOperationFunction(const char *path, const struc
 {
     @autoreleasepool
     {
+        // extern int _nftw_context(const char *path, int (*fn)(const char *, const struct stat *, int, struct FTW *, void *), int nfds, int ftwflags, void *ctx);
         ctx = self;
 
-        const char *path = [_removePath fileSystemRepresentation];
-        struct stat st;
-        int err;
-        if (lstat(path, &st) == 0 && !S_ISDIR(st.st_mode))
-        {
-            // nftw() rejects a non-directory root with ENOTDIR, so remove files and symlinks directly.
-            err = NSFilesystemItemRemoveOperationFunction(path, &st, FTW_F, NULL);
-        }
-        else
-        {
-            // FTW_PHYS: remove symlinks inside the tree instead of descending into what they point to.
-            err = nftw(
-                path,
-                NSFilesystemItemRemoveOperationFunction,
-                1, // ignored by the implementation, but values less than 1 and
-                   // more than OPEN_MAX result in EINVAL
-                FTW_DEPTH | FTW_PHYS
-            );
-        }
+        int err = nftw(
+            [_removePath cString],
+            NSFilesystemItemRemoveOperationFunction,
+            1, // ignored by the implementation, but values less than 1 and
+               // more than OPEN_MAX result in EINVAL
+            FTW_DEPTH
+        );
 
         ctx = NULL;
         if (_error == nil && err != 0)

@@ -19,7 +19,7 @@ typedef NS_ENUM(NSUInteger, NSExpressionType) {
 #endif
 };
 
-@interface NSExpression : NSObject <NSSecureCoding, NSCopying>
+@interface NSExpression : NSObject <NSCoding, NSCopying>
 {
 @package
     NSUInteger _expressionFlags;

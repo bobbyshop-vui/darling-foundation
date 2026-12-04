@@ -728,13 +728,7 @@ static unsigned int encodeReturnValueType(const char *type) {
             [invocation getArgument: &object atIndex: index];
             [self encodeObject: object isBycopy: isBycopy isByref: isByref];
         } else {
-            // Copy the argument out with the public accessor: on some architectures an
-            // argument is not stored contiguously in the invocation's frame.
-            NSUInteger size;
-            NSGetSizeAndAlignment(type, &size, NULL);
-            NSMutableData *value = [NSMutableData dataWithLength: size];
-            [invocation getArgument: [value mutableBytes] atIndex: index];
-            [self encodeValueOfObjCType: type at: [value mutableBytes]];
+            [self encodeValueOfObjCType: type at: [invocation _idxToArg: index + 1]];
         }
     }
 }
@@ -792,11 +786,7 @@ static unsigned int encodeReturnValueType(const char *type) {
             [invocation setArgument: &str atIndex: index];
             free(str);
         } else {
-            NSUInteger size;
-            NSGetSizeAndAlignment(type, &size, NULL);
-            NSMutableData *value = [NSMutableData dataWithLength: size];
-            [self decodeValueOfObjCType: type at: [value mutableBytes]];
-            [invocation setArgument: [value mutableBytes] atIndex: index];
+            [self decodeValueOfObjCType: type at: [invocation _idxToArg: index + 1]];
         }
     }
 
@@ -920,7 +910,6 @@ static unsigned int encodeReturnValueType(const char *type) {
         decodeInteger(self, &range.length, sizeof(range.length));
         range.location = _readingOffset;
         NSData *data = [_components[_componentIndex] subdataWithRange: range];
-        _readingOffset += range.length;
         advanceComponentIfNeeded(self);
         return data;
     }

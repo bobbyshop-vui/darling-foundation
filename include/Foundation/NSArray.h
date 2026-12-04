@@ -2,7 +2,6 @@
 #import <Foundation/NSEnumerator.h>
 #import <Foundation/NSRange.h>
 #import <Foundation/NSObjCRuntime.h>
-#import <Foundation/NSOrderedCollectionDifference.h>
 
 typedef NS_OPTIONS(NSUInteger, NSBinarySearchingOptions) {
     NSBinarySearchingFirstEqual     = (1UL << 8),
@@ -46,7 +45,6 @@ typedef NS_OPTIONS(NSUInteger, NSBinarySearchingOptions) {
 - (NSArray<ObjectType> *)subarrayWithRange:(NSRange)range;
 - (BOOL)writeToFile:(NSString *)path atomically:(BOOL)atomically;
 - (BOOL)writeToURL:(NSURL *)url atomically:(BOOL)atomically;
-- (BOOL)writeToURL:(NSURL *)url error:(NSError **)error;
 - (void)makeObjectsPerformSelector:(SEL)sel;
 - (void)makeObjectsPerformSelector:(SEL)sel withObject:(id)aeg;
 - (NSArray<ObjectType> *)objectsAtIndexes:(NSIndexSet *)indices;
@@ -142,26 +140,5 @@ typedef NS_OPTIONS(NSUInteger, NSBinarySearchingOptions) {
 + (NSMutableArray<ObjectType> *)arrayWithContentsOfURL:(NSURL *)url;
 - (NSMutableArray<ObjectType> *)initWithContentsOfFile:(NSString *)path;
 - (NSMutableArray<ObjectType> *)initWithContentsOfURL:(NSURL *)url;
-
-@end
-
-@interface NSArray (NSArrayURLInitialiser)
-- (instancetype)initWithContentsOfURL:(NSURL *)url error:(NSError **)error;
-@end
-
-NS_SWIFT_UNAVAILABLE("NSArray diffing methods are not available in Swift, use Collection.difference(from:) instead")
-@interface NSArray<ObjectType> (NSArrayDiffing)
-
-- (NSOrderedCollectionDifference<ObjectType> *)differenceFromArray:(NSArray<ObjectType> *)other withOptions:(NSOrderedCollectionDifferenceCalculationOptions)options usingEquivalenceTest:(BOOL (NS_NOESCAPE ^)(ObjectType obj1, ObjectType obj2))block;
-- (NSOrderedCollectionDifference<ObjectType> *)differenceFromArray:(NSArray<ObjectType> *)other withOptions:(NSOrderedCollectionDifferenceCalculationOptions)options;
-- (NSOrderedCollectionDifference<ObjectType> *)differenceFromArray:(NSArray<ObjectType> *)other;
-- (NSArray<ObjectType> *)arrayByApplyingDifference:(NSOrderedCollectionDifference<ObjectType> *)difference;
-
-@end
-
-NS_SWIFT_UNAVAILABLE("NSMutableArray diffing methods are not available in Swift")
-@interface NSMutableArray<ObjectType> (NSMutableArrayDiffing)
-
-- (void)applyDifference:(NSOrderedCollectionDifference<ObjectType> *)difference;
 
 @end

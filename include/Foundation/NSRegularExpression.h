@@ -15,7 +15,7 @@ typedef NS_OPTIONS(NSUInteger, NSRegularExpressionOptions) {
 
 };
 
-@interface NSRegularExpression : NSObject <NSCopying, NSSecureCoding> {
+@interface NSRegularExpression : NSObject <NSCopying, NSCoding> {
     NSString *_pattern;
     NSRegularExpressionOptions _options;
     void *_internal;

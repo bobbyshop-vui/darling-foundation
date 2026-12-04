@@ -69,7 +69,6 @@ static NSData *keyedMagic;
 @synthesize receivePort = _recvPort;
 @synthesize requestTimeout = _requestTimeout;
 @synthesize replyTimeout = _replyTimeout;
-@synthesize independentConversationQueueing = _independentConversationQueueing;
 @synthesize requestModes = _requestModes;
 
 + (void) initialize {
@@ -139,7 +138,6 @@ static NSData *keyedMagic;
         // Copy settings from our parent.
         _requestTimeout = parent->_requestTimeout;
         _replyTimeout = parent->_replyTimeout;
-        _independentConversationQueueing = parent->_independentConversationQueueing;
         _rootObject = [parent->_rootObject retain];
 
         _runLoops = [parent->_runLoops mutableCopy];
@@ -361,6 +359,15 @@ static NSData *keyedMagic;
 
 // Invocations.
 
+- (NSDictionary *) statistics {
+    return @{
+        @"NSConnectionRepliesReceived": @(__atomic_load_n(&_statRepliesReceived, __ATOMIC_RELAXED)),
+        @"NSConnectionRepliesSent": @(__atomic_load_n(&_statRepliesSent, __ATOMIC_RELAXED)),
+        @"NSConnectionRequestsReceived": @(__atomic_load_n(&_statRequestsReceived, __ATOMIC_RELAXED)),
+        @"NSConnectionRequestsSent": @(__atomic_load_n(&_statRequestsSent, __ATOMIC_RELAXED)),
+    };
+}
+
 - (void) sendInvocation: (NSInvocation *) invocation {
     [self sendInvocation: invocation internal: NO];
 }
@@ -405,6 +412,7 @@ static NSData *keyedMagic;
 
         NSDOLog(@"going to send the request");
         [self _sendUsingCoder: coder];
+        __atomic_fetch_add(&_statRequestsSent, 1, __ATOMIC_RELAXED);
         [coder invalidate];
 
         if (isOneway) {
@@ -532,6 +540,7 @@ static NSData *keyedMagic;
 
     [self encodeReleasedProxies: coder];
     [self _sendUsingCoder: coder];
+    __atomic_fetch_add(&_statRepliesSent, 1, __ATOMIC_RELAXED);
     [coder invalidate];
     [coder release];
 }
@@ -742,9 +751,11 @@ static NSData *keyedMagic;
 
         switch (magic) {
         case NSConnectionMessageMagicRequest:
+            __atomic_fetch_add(&_statRequestsReceived, 1, __ATOMIC_RELAXED);
             [self handleRequest: coder sequenceNumber: sequenceNumber];
             break;
         case NSConnectionMessageMagicReply:
+            __atomic_fetch_add(&_statRepliesReceived, 1, __ATOMIC_RELAXED);
             @synchronized (_sequenceNumberToCoder) {
                 _sequenceNumberToCoder[@(sequenceNumber)] = coder;
             }
@@ -930,14 +941,6 @@ static NSData *keyedMagic;
                   beforeDate: distantFuture];
         }
     }
-}
-
-- (BOOL) multipleThreadsEnabled {
-    return YES;
-}
-
-- (void) enableMultipleThreads {
-    // Nothing to do: requests from several threads are always supported.
 }
 
 - (void) runInNewThread {

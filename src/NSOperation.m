@@ -6,8 +6,6 @@
 //
 
 #import <Foundation/NSOperation.h>
-#import <Foundation/NSProgress.h>
-#import <objc/runtime.h>
 #import <Foundation/NSString.h>
 #import <Foundation/NSArray.h>
 #import <Foundation/NSLock.h>
@@ -24,6 +22,7 @@
 
 #import "CFSortFunctions.h"
 #import "ForFoundationOnly.h"
+#import "NSArrayInternal.h"
 
 enum __NSOperationState {
     NSOperationStateReady,
@@ -43,8 +42,6 @@ typedef NSUInteger _NSOperationState;
 @interface _NSOperationQueueInternal : NSObject {
 @package
     dispatch_queue_t _schedule_queue;
-    // The queue set as underlyingQueue, or NULL.
-    dispatch_queue_t _underlying_queue;
     NSString *_name;
 }
 
@@ -59,6 +56,7 @@ typedef NSUInteger _NSOperationState;
     NSMutableArray *_dependencies;
     NSMutableSet *_inverse_dependencies;
     NSRecursiveLock *_dependencyLock;
+    NSString *_name;
     BOOL _hasExecuted;
     _NSOperationState _state;
     BOOL _cancelled;
@@ -108,6 +106,7 @@ static pthread_mutex_t _NSOperationLock = PTHREAD_RECURSIVE_MUTEX_INITIALIZER;
         _dependencies = [[NSMutableArray alloc] initWithCapacity:2];
         _inverse_dependencies = [[NSMutableSet alloc] initWithCapacity:2];
         _dependencyLock = [[NSRecursiveLock alloc] init];
+        _name = nil;
         _hasExecuted = NO;
         _state = NSOperationStateReady; //every operation starts ready until you add a depedency to make it not ready
         _cancelled = NO;
@@ -135,6 +134,8 @@ static pthread_mutex_t _NSOperationLock = PTHREAD_RECURSIVE_MUTEX_INITIALIZER;
     _dependencies = nil;
     [_dependencyLock release];
     _dependencyLock = nil;
+    [_name release];
+    _name = nil;
     _operation = nil;
     [super dealloc];
 }
@@ -277,15 +278,6 @@ static pthread_mutex_t _NSOperationLock = PTHREAD_RECURSIVE_MUTEX_INITIALIZER;
         if (![_operation isReady])
         {
             [NSException raise:NSInvalidArgumentException format:@"Operation is not ready"];
-            [_operation release];
-            return;
-        }
-
-        if ([_operation isCancelled])
-        {
-            [_operation willChangeValueForKey:@"isFinished"];
-            _state = NSOperationStateFinished;
-            [_operation didChangeValueForKey:@"isFinished"];
             [_operation release];
             return;
         }
@@ -495,22 +487,10 @@ static pthread_mutex_t _NSOperationLock = PTHREAD_RECURSIVE_MUTEX_INITIALIZER;
 @end
 
 static NSString const *NSOperationQueueKey = @"NSOperationQueue";
-static char NSOperationNameKey;
 
 @implementation NSOperation
 
 @synthesize _internal=_internal;
-
-- (NSString *)name
-{
-    return objc_getAssociatedObject(self, &NSOperationNameKey);
-}
-
-- (void)setName:(NSString *)name
-{
-    // Use automatic KVO and copy ownership without changing the public layout.
-    objc_setAssociatedObject(self, &NSOperationNameKey, name, OBJC_ASSOCIATION_COPY);
-}
 
 + (BOOL)automaticallyNotifiesObserversForKey:(NSString *)key {
     if ([key isEqualToString:@"isExecuting"] || [key isEqualToString:@"isReady"] || [key isEqualToString:@"isFinished"])
@@ -586,10 +566,21 @@ static char NSOperationNameKey;
     return NO;
 }
 
-// Documented default: operations run synchronously on the thread that starts them.
 - (BOOL)isAsynchronous
 {
     return NO;
+}
+
+- (NSString *)name
+{
+    return _internal->_name;
+}
+
+- (void)setName:(NSString *)name
+{
+    NSString *copy = [name copy];
+    [_internal->_name release];
+    _internal->_name = copy;
 }
 
 /** depedencies */
@@ -696,8 +687,6 @@ static char NSOperationNameKey;
 {
     dispatch_release(_schedule_queue);
     _schedule_queue = NULL;
-    if (_underlying_queue)
-        dispatch_release(_underlying_queue);
     [_name release];
     _name = nil;
     [super dealloc];
@@ -705,12 +694,6 @@ static char NSOperationNameKey;
 
 @end
 
-
-static char DarlingBarrierKey, DarlingBarrierOpKey, DarlingProgressKey;
-
-@interface NSOperationQueue (DarlingProgressHooks)
-- (void)_darlingProgressOperationFinished;
-@end
 
 @implementation NSOperationQueue
 
@@ -814,7 +797,7 @@ static char DarlingBarrierKey, DarlingBarrierOpKey, DarlingProgressKey;
 - (NSString *)description
 {
     pthread_mutex_lock(&_queuelock);
-    NSString *desc = [NSString stringWithFormat:@"<NSOperationQueue name:\"%@\" executing:%lu pending:%lu >",_name,(unsigned long)[_operations count],(unsigned long)[_pendingOperations count]];
+    NSString *desc = [NSString stringWithFormat:@"<NSOperationQueue name:\"%@\" executing:%u pending:%u >",_name,[_operations count],[_pendingOperations count]];
     pthread_mutex_unlock(&_queuelock);
     return desc;
 }
@@ -850,6 +833,9 @@ static char DarlingBarrierKey, DarlingBarrierOpKey, DarlingProgressKey;
         NSLog(@"operation %@ is already scheduled in another queue", op);
         NSOperationQueue *otherQueue = op._internal->_queue;
         //TODO.. if we can't aquire a lock, defer until later.
+        // KVO notifications go out without the queue lock held: observers
+        // may wait for other threads that need the queue (Xcode's workspace
+        // loading waits for the main thread, which adds operations).
         [otherQueue willChangeValueForKey:@"operationCount"];
         [otherQueue willChangeValueForKey:@"operations"];
         pthread_mutex_lock(&(otherQueue->_queuelock));
@@ -859,16 +845,6 @@ static char DarlingBarrierKey, DarlingBarrierOpKey, DarlingProgressKey;
         [otherQueue didChangeValueForKey:@"operations"];
         [otherQueue didChangeValueForKey:@"operationCount"];
     }
-
-    pthread_mutex_lock(&_queuelock);
-    NSOperation *barrier = [objc_getAssociatedObject(self, &DarlingBarrierKey) retain];
-    pthread_mutex_unlock(&_queuelock);
-    if (barrier != nil && barrier != op && ![barrier isFinished])
-    {
-        // Operations added after a barrier block wait for it.
-        [op addDependency:barrier];
-    }
-    [barrier release];
 
     op._internal->_queue = self;
     [self willChangeValueForKey:@"operationCount"];
@@ -945,8 +921,6 @@ static char DarlingBarrierKey, DarlingBarrierOpKey, DarlingProgressKey;
     for (NSOperation *operation in [self operations])
     {
         [operation waitUntilFinished];
-        // The queue drops a finished operation a moment later; the waiter must see it gone on return.
-        [self _removeFinishedOperation:operation._internal];
     }
     [self release];
 }
@@ -1017,35 +991,19 @@ static char DarlingBarrierKey, DarlingBarrierOpKey, DarlingProgressKey;
     }
     //just incase some takes an operation out of being finished after we queue up doing this.
 
-    NSOperation *op = nil;
-    pthread_mutex_lock(&_queuelock);
-    // Finished operations are reported more than once; retain only while still owned by _operations.
-    NSOperation *rawOp = opi->_operation;
-    BOOL wasQueued = (rawOp != nil) && ([_operations indexOfObjectIdenticalTo:rawOp] != NSNotFound);
-    if (wasQueued)
-    {
-        op = [rawOp retain];
-    }
-    pthread_mutex_unlock(&_queuelock);
-
-    if (!wasQueued)
-    {
-        [self _queueSchedulerRun];
-        return;
-    }
-
+    // As in -addOperation:, notify without holding the queue lock. The queue
+    // may hold the last reference to the operation: it is released after
+    // the lock, since its -dealloc runs other code (removing KVO observers
+    // waits for other threads).
+    NSOperation *operation = [opi->_operation retain];
     [self willChangeValueForKey:@"operationCount"];
     [self willChangeValueForKey:@"operations"];
     pthread_mutex_lock(&_queuelock);
-    BOOL removed = ([_operations indexOfObjectIdenticalTo:op] != NSNotFound);
-    if (removed)
-        [_operations removeObjectIdenticalTo:op];
+    [_operations removeObjectIdenticalTo:operation];
     pthread_mutex_unlock(&_queuelock);
     [self didChangeValueForKey:@"operations"];
     [self didChangeValueForKey:@"operationCount"];
-    if (removed && objc_getAssociatedObject(op, &DarlingBarrierOpKey) == nil)
-        [self _darlingProgressOperationFinished];
-    [op release];
+    [operation release];
     [self _queueSchedulerRun];
 }
 
@@ -1176,10 +1134,6 @@ static NSComparisonResult compareOperationEffectivePriorities(id obj1, id obj2, 
             {
                 dispatch_async(dispatch_get_main_queue(), start);
             }
-            else if (_internal->_underlying_queue)
-            {
-                dispatch_async(_internal->_underlying_queue, start);
-            }
             else
             {
                 dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), start);
@@ -1191,42 +1145,17 @@ static NSComparisonResult compareOperationEffectivePriorities(id obj1, id obj2, 
     pthread_mutex_unlock(&_queuelock);
 }
 
-// The dispatch queue the operations run on: the main queue for the main
-// operation queue, and otherwise the one set, if any.
 - (dispatch_queue_t)underlyingQueue
 {
-    if (_isMainQueue)
-        return dispatch_get_main_queue();
-    pthread_mutex_lock(&_queuelock);
-    dispatch_queue_t queue = _internal->_underlying_queue;
-    pthread_mutex_unlock(&_queuelock);
-    return queue;
+    return _internal->_schedule_queue;
 }
 
 - (void)setUnderlyingQueue: (dispatch_queue_t)underlyingQueue
 {
-    // QUIRK: setting the main operation queue's underlying queue is ignored
-    // rather than refused; it keeps the main dispatch queue. Evidence:
-    // black-box observation on macOS 26.7.3 and Mac OS X 10.14.4 (tier 2).
-    // Test: "quirk: the main queue keeps the main dispatch queue" in
-    // tests/nsoperationqueue-underlying-queue.m.
-    if (_isMainQueue)
-        return;
-
-    pthread_mutex_lock(&_queuelock);
-    if ([_operations count] + [_pendingOperations count] != 0)
-    {
-        pthread_mutex_unlock(&_queuelock);
-        [NSException raise: NSInvalidArgumentException
-                    format: @"The underlying queue of an operation queue that has operations cannot change"];
-    }
-    dispatch_queue_t oldQueue = _internal->_underlying_queue;
-    if (underlyingQueue)
-        dispatch_retain(underlyingQueue);
-    _internal->_underlying_queue = underlyingQueue;
-    pthread_mutex_unlock(&_queuelock);
-    if (oldQueue)
-        dispatch_release(oldQueue);
+    dispatch_queue_t oldQueue = _internal->_schedule_queue;
+    dispatch_retain(underlyingQueue);
+    _internal->_schedule_queue = underlyingQueue;
+    dispatch_release(oldQueue);
 }
 
 @end
@@ -1415,62 +1344,6 @@ static NSComparisonResult compareOperationEffectivePriorities(id obj1, id obj2, 
 
         free(blocks);
     }
-}
-
-@end
-
-@implementation NSOperationQueue (NSOperationQueueBarrierAndProgress)
-
-// Documented: the block runs once every operation added before it has finished, and operations added after it wait
-// until it has run. Both are dependencies: the barrier operation depends on the operations in the queue (and on the
-// previous barrier), and -addOperation: makes later operations depend on the latest unfinished barrier.
-- (void)addBarrierBlock:(void (^)(void))barrier
-{
-    if (barrier == nil)
-    {
-        [NSException raise:NSInvalidArgumentException format:@"Cannot add nil barrier block to operation queue"];
-        return;
-    }
-    NSBlockOperation *op = [NSBlockOperation blockOperationWithBlock:barrier];
-    objc_setAssociatedObject(op, &DarlingBarrierOpKey, @YES, OBJC_ASSOCIATION_RETAIN);
-    pthread_mutex_lock(&_queuelock);
-    NSOperation *previous = [objc_getAssociatedObject(self, &DarlingBarrierKey) retain];
-    NSArray *existingOps = [[self operations] retain];
-    objc_setAssociatedObject(self, &DarlingBarrierKey, op, OBJC_ASSOCIATION_RETAIN);
-    pthread_mutex_unlock(&_queuelock);
-    for (NSOperation *existing in existingOps)
-    {
-        if (![existing isFinished])
-            [op addDependency:existing];
-    }
-    if (previous != nil && ![previous isFinished])
-        [op addDependency:previous];
-    [existingOps release];
-    [previous release];
-    [self addOperation:op];
-}
-
-// Documented (NSOperation.h): progress starts at totalUnitCount = 0 and does not report progress until
-// totalUnitCount is set; each completed user operation then adds 1 to completedUnitCount.
-- (NSProgress *)progress
-{
-    pthread_mutex_lock(&_queuelock);
-    NSProgress *progress = objc_getAssociatedObject(self, &DarlingProgressKey);
-    if (progress == nil)
-    {
-        progress = [NSProgress discreteProgressWithTotalUnitCount:0];
-        objc_setAssociatedObject(self, &DarlingProgressKey, progress, OBJC_ASSOCIATION_RETAIN);
-    }
-    [progress retain];
-    pthread_mutex_unlock(&_queuelock);
-    return [progress autorelease];
-}
-
-- (void)_darlingProgressOperationFinished
-{
-    NSProgress *progress = objc_getAssociatedObject(self, &DarlingProgressKey);
-    if (progress != nil && [progress totalUnitCount] > 0)
-        [progress setCompletedUnitCount:[progress completedUnitCount] + 1];
 }
 
 @end

@@ -1,7 +1,7 @@
 #import <Foundation/NSArray.h>
 #import <Foundation/NSSet.h>
 
-@interface NSSortDescriptor : NSObject <NSSecureCoding, NSCopying>
+@interface NSSortDescriptor : NSObject <NSCoding, NSCopying>
 {
     NSUInteger _sortDescriptorFlags;
     NSString *_key;
@@ -44,8 +44,4 @@
 
 - (void)sortUsingDescriptors:(NSArray *)sortDescriptors;
 
-@end
-
-@interface NSSortDescriptor (NSSortDescriptorSecureCoding)
-- (void)allowEvaluation;
 @end
