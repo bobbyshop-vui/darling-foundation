@@ -49,6 +49,47 @@ NSString *const NSInvalidUnarchiveOperationException = @"NSInvalidUnarchiveOpera
 - (void)_enableStrictSecureDecodingMode;
 @end
 
+static int64_t _getInt(uint8_t **ptr);
+
+// Reads the binary plist integer, real or boolean at ptr. Like Apple's
+// unarchiver, numbers decode as any numeric type (a constraint constant
+// archived as an integer still decodes with -decodeDoubleForKey:).
+static BOOL _getBinaryNumber(uint8_t *ptr, int64_t *intOut, double *doubleOut)
+{
+    uint8_t marker = *ptr;
+    if ((marker & 0xf0) == kCFBinaryPlistMarkerInt && (marker & 0x0f) <= 3)
+    {
+        uint8_t *cursor = ptr;
+        int64_t value = _getInt(&cursor);
+        *intOut = value;
+        *doubleOut = (double)value;
+        return YES;
+    }
+    if (marker == kCFBinaryPlistMarkerReal + 3) // 8 byte float encoding
+    {
+        CFSwappedFloat64 swapped64;
+        memmove(&swapped64, ptr + 1, 8);
+        *doubleOut = CFConvertFloat64SwappedToHost(swapped64);
+        *intOut = (int64_t)*doubleOut;
+        return YES;
+    }
+    if (marker == kCFBinaryPlistMarkerReal + 2) // 4 byte float encoding
+    {
+        CFSwappedFloat32 swapped32;
+        memmove(&swapped32, ptr + 1, 4);
+        *doubleOut = (double)CFConvertFloat32SwappedToHost(swapped32);
+        *intOut = (int64_t)*doubleOut;
+        return YES;
+    }
+    if (marker == kCFBinaryPlistMarkerTrue || marker == kCFBinaryPlistMarkerFalse)
+    {
+        *intOut = marker == kCFBinaryPlistMarkerTrue;
+        *doubleOut = (double)*intOut;
+        return YES;
+    }
+    return NO;
+}
+
 @implementation _NSKeyedUnarchiverHelper
 
 - (void)dealloc
@@ -250,8 +291,9 @@ static int64_t _decodeInt(NSKeyedUnarchiver *unarchiver, NSString *key)
         }
         if (CFNumberIsFloatType((CFNumberRef)val))
         {
-            [NSException raise:NSInvalidUnarchiveOperationException format:@"Expected an integer, not a float, for key %@", key];
-            return 0;
+            double doubleVal = 0;
+            CFNumberGetValue((CFNumberRef)val, kCFNumberFloat64Type, &doubleVal);
+            return (int64_t)doubleVal;
         }
         if (!CFNumberGetValue((CFNumberRef)val, kCFNumberSInt64Type, &intVal))
         {
@@ -265,7 +307,14 @@ static int64_t _decodeInt(NSKeyedUnarchiver *unarchiver, NSString *key)
         return 0; // Does not distinguish failure from return 0 !
     }
     uint8_t *ptr = (uint8_t *)(unarchiver->_bytes + voffset);
-    return _getInt(&ptr);
+    int64_t intVal = 0;
+    double doubleVal = 0;
+    if (!_getBinaryNumber(ptr, &intVal, &doubleVal))
+    {
+        [NSException raise:NSInvalidUnarchiveOperationException format:@"Did not find number for key %@", key];
+        return 0;
+    }
+    return intVal;
 }
 
 
@@ -2157,10 +2206,13 @@ static CFDictionaryValueCallBacks sNSCFDictionaryValueCallBacks = {
 
 - (void)replaceObject:(id)obj withObject:(id)replacement
 {
-    [_delegate unarchiver: self willReplaceObject: obj withObject: replacement];
+    if ([_delegate respondsToSelector: @selector(unarchiver:willReplaceObject:withObject:)])
+    {
+        [_delegate unarchiver: self willReplaceObject: obj withObject: replacement];
+    }
     if (obj != replacement)
     {
-        void *uid = CFDictionaryGetValue(_objRefMap, obj);
+        const void *uid = CFDictionaryGetValue(_objRefMap, obj);
         CFDictionaryRemoveValue(_tmpRefObjMap, (const void *)uid);
         CFDictionarySetValue(_refObjMap, uid, replacement);
         CFDictionarySetValue(_objRefMap, replacement, uid);

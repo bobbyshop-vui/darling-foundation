@@ -545,6 +545,10 @@ static void encodeDouble(NSKeyedArchiver *archiver, double d, NSString *key)
     dispatch_once(&archiverClassesOnce, ^{
             archiverClasses = [[NSMutableDictionary alloc] init];
         });
+    if (cls == Nil)
+    {
+        return nil;
+    }
     return [archiverClasses objectForKey:cls];
 }
 

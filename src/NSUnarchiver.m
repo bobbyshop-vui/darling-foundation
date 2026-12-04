@@ -98,8 +98,8 @@ static const char* uniqueString(const char* str);
 
 - (id)initForReadingWithData:(NSData*)data
 {
-    NSParameterAssert(data.length > 0);
-    
+    // Empty data has no header, so there's nothing to read. Xcode saved text
+    // indexes like that when NSArchiver didn't write anything.
     if(self = [super init])
     {
         _data = [data copy];
@@ -108,7 +108,10 @@ static const char* uniqueString(const char* str);
         _sharedStrings = [[NSMutableArray alloc] init];
         _versionByClassName = [[NSMutableDictionary alloc] init];
         if(![self readHeader])
+        {
+            [self release];
             return nil;
+        }
     }
     return self;
 }

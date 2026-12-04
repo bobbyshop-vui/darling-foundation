@@ -18,6 +18,8 @@
 */
 
 #import <Foundation/NSExtensionContext.h>
+#import <Foundation/NSArray.h>
+#import <Foundation/NSDictionary.h>
 #import <Foundation/NSMethodSignature.h>
 #import <Foundation/NSInvocation.h>
 
@@ -44,6 +46,20 @@ NSString * const NSExtensionPointName = @"NSExtensionPointName";
 @end
 
 @implementation NSExtension
+
+// Darling runs no app extensions: matching finds none.
++ (id)beginMatchingExtensionsWithAttributes:(NSDictionary *)attributes completion:(void (^)(NSArray *extensions, NSError *error))completion {
+    if (completion != nil)
+        completion(@[], nil);
+    return [[[NSObject alloc] init] autorelease];
+}
+
++ (void)endMatchingExtensions:(id)token {
+}
+
++ (NSArray *)extensionsWithMatchingAttributes:(NSDictionary *)attributes error:(NSError **)error {
+    return @[];
+}
 
 - (NSMethodSignature *)methodSignatureForSelector:(SEL)aSelector {
     return [NSMethodSignature signatureWithObjCTypes: "v@:"];

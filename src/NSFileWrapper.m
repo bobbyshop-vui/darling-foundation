@@ -28,6 +28,13 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 // The kinds of wrapper share one instance layout, so that a wrapper can become another kind (see -readFromURL:options:error:)
 // by changing its class: the state of every kind is declared here and the kinds only use their own.
+// How -encodeWithCoder: tells the kinds apart.
+enum {
+	NSFileWrapperKindRegularFile = 0,
+	NSFileWrapperKindDirectory = 1,
+	NSFileWrapperKindSymbolicLink = 2,
+};
+
 @interface NSFileWrapperNode : NSFileWrapper {
 	NSData* contentData;
 	NSFileWrapperReadingOptions readingOptions;
@@ -526,6 +533,120 @@ static NSError* fileWrapperReadError(NSURL* url, NSString* path, NSError* cause)
 	[super dealloc];
 }
 
+// +alloc gives out one shared placeholder, which no caller may release: every
+// initializer returns an object of its own.
+- (id) init
+{
+	if ([self class] == [NSFileWrapper class])
+		return [self initRegularFileWithContents: [NSData data]];
+	return [super init];
+}
+
+- (id) icon
+{
+	return _icon;
+}
+
+- (void) setIcon: (id) icon
+{
+	if (icon != _icon) {
+		[_icon autorelease];
+		_icon = [icon retain];
+	}
+}
+
+- (void) encodeWithCoder: (NSCoder*) coder
+{
+	NSInteger kind;
+	if ([self isDirectory]) {
+		kind = NSFileWrapperKindDirectory;
+		[coder encodeObject: [self fileWrappers] forKey: @"NSFileWrapperChildren"];
+	} else if ([self isSymbolicLink]) {
+		kind = NSFileWrapperKindSymbolicLink;
+		[coder encodeObject: [self symbolicLinkDestination] forKey: @"NSFileWrapperLinkDestination"];
+	} else {
+		kind = NSFileWrapperKindRegularFile;
+		[coder encodeObject: [self regularFileContents] forKey: @"NSFileWrapperContents"];
+	}
+	[coder encodeInteger: kind forKey: @"NSFileWrapperKind"];
+	[coder encodeObject: _preferredFilename forKey: @"NSFileWrapperPreferredFilename"];
+	[coder encodeObject: _filename forKey: @"NSFileWrapperFilename"];
+	[coder encodeObject: _fileAttributes forKey: @"NSFileWrapperAttributes"];
+}
+
+- (id) initWithCoder: (NSCoder*) coder
+{
+	if (![coder allowsKeyedCoding]) {
+		[NSException raise: NSInvalidArgumentException format: @"NSFileWrapper can only be decoded by keyed coders"];
+		return nil;
+	}
+
+	NSInteger kind = [coder decodeIntegerForKey: @"NSFileWrapperKind"];
+	NSFileWrapper* wrapper = nil;
+	switch (kind) {
+		case NSFileWrapperKindDirectory: {
+			NSSet* classes = [NSSet setWithObjects: [NSDictionary class], [NSString class], [NSFileWrapper class], nil];
+			NSDictionary* children = [coder decodeObjectOfClasses: classes forKey: @"NSFileWrapperChildren"];
+			wrapper = [[[NSFileWrapper class] alloc] initDirectoryWithFileWrappers: children];
+			break;
+		}
+		case NSFileWrapperKindSymbolicLink: {
+			NSString* destination = [coder decodeObjectOfClass: [NSString class] forKey: @"NSFileWrapperLinkDestination"];
+			wrapper = [[[NSFileWrapper class] alloc] initSymbolicLinkWithDestination: destination];
+			break;
+		}
+		case NSFileWrapperKindRegularFile: {
+			NSData* contents = [coder decodeObjectOfClass: [NSData class] forKey: @"NSFileWrapperContents"];
+			wrapper = [[[NSFileWrapper class] alloc] initRegularFileWithContents: contents];
+			break;
+		}
+		default:
+			break;
+	}
+
+	// The base class instance is a shared placeholder that must not be released.
+	if ([self class] != [NSFileWrapper class]) {
+		[self release];
+	}
+	if (wrapper == nil) {
+		return nil;
+	}
+
+	NSString* preferred = [coder decodeObjectOfClass: [NSString class] forKey: @"NSFileWrapperPreferredFilename"];
+	if ([preferred length]) {
+		[wrapper setPreferredFilename: preferred];
+	}
+	NSString* filename = [coder decodeObjectOfClass: [NSString class] forKey: @"NSFileWrapperFilename"];
+	if ([filename length]) {
+		[wrapper setFilename: filename];
+	}
+	NSSet* attrClasses = [NSSet setWithObjects: [NSDictionary class], [NSString class], [NSNumber class], [NSDate class], nil];
+	NSDictionary* attributes = [coder decodeObjectOfClasses: attrClasses forKey: @"NSFileWrapperAttributes"];
+	if (attributes) {
+		[wrapper setFileAttributes: attributes];
+	}
+	return wrapper;
+}
+
+// Directories and symbolic links write themselves through
+// -writeToFile:atomically:updateFilenames: (actool writes compiled asset
+// catalogs as directory wrappers); regular files write their data directly.
+- (BOOL)   writeToURL: (NSURL *) url
+              options: (NSFileWrapperWritingOptions) options
+  originalContentsURL: (NSURL *) originalContentsURL
+                error: (NSError **) error
+{
+	BOOL result = [url isFileURL] &&
+	              [self writeToFile: [url path]
+	                     atomically: (options & NSFileWrapperWritingAtomic) != 0
+	                updateFilenames: (options & NSFileWrapperWritingWithNameUpdating) != 0];
+	if (!result && error != NULL) {
+		*error = [NSError errorWithDomain: NSCocoaErrorDomain
+		                             code: NSFileWriteUnknownError
+		                         userInfo: url != nil ? [NSDictionary dictionaryWithObject: url forKey: NSURLErrorKey] : nil];
+	}
+	return result;
+}
 
 @end
 

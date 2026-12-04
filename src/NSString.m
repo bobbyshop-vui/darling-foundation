@@ -53,6 +53,78 @@ static NSUInteger NSStringEncodingConversionFailOnPartial = 4;
 @property (nonatomic, readonly) NSStringCompareOptions options;
 @end
 
+// The error the contents-of-file and contents-of-URL initializers report when
+// the bytes cannot be read as a string (Apple's codes: 261 for a given
+// encoding, 264 when none could be determined).
+static NSError *_NSStringReadEncodingError(NSInteger code, NSString *locationKey, id location, NSStringEncoding encoding)
+{
+    NSMutableDictionary *userInfo = [NSMutableDictionary dictionary];
+    if (location != nil)
+    {
+        userInfo[locationKey] = location;
+    }
+    if (encoding != 0)
+    {
+        userInfo[NSStringEncodingErrorKey] = @(encoding);
+    }
+    return [NSError errorWithDomain:NSCocoaErrorDomain code:code userInfo:userInfo];
+}
+
+static BOOL _NSBytesAreValidUTF8(const uint8_t *bytes, NSUInteger length)
+{
+    NSUInteger i = 0;
+    while (i < length)
+    {
+        uint8_t c = bytes[i];
+        if (c < 0x80)
+        {
+            i++;
+            continue;
+        }
+        NSUInteger extra;
+        uint32_t codePoint;
+        if (c >= 0xC2 && c <= 0xDF)
+        {
+            extra = 1;
+            codePoint = c & 0x1F;
+        }
+        else if ((c & 0xF0) == 0xE0)
+        {
+            extra = 2;
+            codePoint = c & 0x0F;
+        }
+        else if (c >= 0xF0 && c <= 0xF4)
+        {
+            extra = 3;
+            codePoint = c & 0x07;
+        }
+        else
+        {
+            return NO;
+        }
+        if (length - i <= extra)
+        {
+            return NO;
+        }
+        for (NSUInteger k = 1; k <= extra; k++)
+        {
+            uint8_t continuation = bytes[i + k];
+            if ((continuation & 0xC0) != 0x80)
+            {
+                return NO;
+            }
+            codePoint = (codePoint << 6) | (continuation & 0x3F);
+        }
+        if ((extra == 2 && codePoint < 0x800) || (extra == 3 && (codePoint < 0x10000 || codePoint > 0x10FFFF)) ||
+            (codePoint >= 0xD800 && codePoint <= 0xDFFF))
+        {
+            return NO;
+        }
+        i += extra + 1;
+    }
+    return YES;
+}
+
 @implementation __NSStringRegexPatternKey
 
 // Explicit: the i386 slice (legacy runtime) does not synthesize properties on its own, so the
@@ -858,7 +930,12 @@ SINGLETON_RR()
             [self release];
             return nil;
         }
-        return [self initWithData:data encoding:enc];
+        id string = [self initWithData:data encoding:enc];
+        if (string == nil && error != NULL)
+        {
+            *error = _NSStringReadEncodingError(NSFileReadInapplicableStringEncodingError, NSURLErrorKey, url, enc);
+        }
+        return string;
     }
 }
 
@@ -889,6 +966,12 @@ SINGLETON_RR()
     {
         memcpy(&BOM, bytes, 4);
         _NSDetectEncodingFromBOM(BOM, &encoding, NULL);
+    }
+
+    // Most text is UTF-8 (an empty file too): no need to guess.
+    if (encoding == 0 && _NSBytesAreValidUTF8(bytes, length))
+    {
+        encoding = NSUTF8StringEncoding;
     }
 
     if (encoding == 0)
@@ -1017,9 +1100,8 @@ SINGLETON_RR()
     }
     if (shouldCopy)
     {
-        id string = [self initWithBytes:bytes length:length encoding:encoding];
-        free(bytes);
-        return string;
+        // The bytes stay with the caller.
+        return [self initWithBytes:bytes length:length encoding:encoding];
     }
     else
     {
@@ -1044,7 +1126,12 @@ SINGLETON_RR()
             [self release];
             return nil;
         }
-        return [self _initWithBytesOfUnknownEncoding:bytes length:length copy:NO usedEncoding:enc];
+        id string = [self _initWithBytesOfUnknownEncoding:bytes length:length copy:NO usedEncoding:enc];
+        if (string == nil && error != NULL)
+        {
+            *error = _NSStringReadEncodingError(NSFileReadUnknownStringEncodingError, NSURLErrorKey, url, 0);
+        }
+        return string;
     }
     else
     {
@@ -1054,7 +1141,12 @@ SINGLETON_RR()
             [self release];
             return nil;
         }
-        return [self _initWithBytesOfUnknownEncoding:(void *)[data bytes] length:[data length] copy:YES usedEncoding:enc];
+        id string = [self _initWithBytesOfUnknownEncoding:(void *)[data bytes] length:[data length] copy:YES usedEncoding:enc];
+        if (string == nil && error != NULL)
+        {
+            *error = _NSStringReadEncodingError(NSFileReadUnknownStringEncodingError, NSURLErrorKey, url, 0);
+        }
+        return string;
     }
 }
 
@@ -1067,7 +1159,12 @@ SINGLETON_RR()
         [self release];
         return nil;
     }
-    return [self _initWithBytesOfUnknownEncoding:bytes length:length copy:NO usedEncoding:enc];
+    id string = [self _initWithBytesOfUnknownEncoding:bytes length:length copy:NO usedEncoding:enc];
+    if (string == nil && error != NULL)
+    {
+        *error = _NSStringReadEncodingError(NSFileReadUnknownStringEncodingError, NSFilePathErrorKey, path, 0);
+    }
+    return string;
 }
 
 - (void)getCharacters:(unichar *)buffer range:(NSRange)aRange
@@ -1557,7 +1654,7 @@ CF_INLINE Boolean isALineSeparatorTypeCharacter(UniChar ch, Boolean includeLineE
         else
         {
             NSInteger idx = range.location;
-            ch = [self characterAtIndex:idx];
+            ch = idx < len ? [self characterAtIndex:idx] : 0;
             idx--;
             if (ch == NewLine && [self characterAtIndex:idx] == CarriageReturn)
             {
@@ -1628,7 +1725,7 @@ CF_INLINE Boolean isALineSeparatorTypeCharacter(UniChar ch, Boolean includeLineE
                 else
                 {
                     idx++;
-                    ch = [self characterAtIndex:idx];
+                    ch = idx < len ? [self characterAtIndex:idx] : 0;
                 }
             }
         }
@@ -2001,40 +2098,100 @@ static const char* bytesInEncoding(NSString *string, BOOL externalRep, NSStringE
         return;
     }
 
-    CFOptionFlags options = 0;
-    if ((opts & NSStringEnumerationByLines) != 0)
+    if (range.location > [self length] || NSMaxRange(range) > [self length])
     {
-        options |= kCFStringTokenizerUnitLineBreak;
+        [NSException raise:NSRangeException format:@"Range %@ out of bounds", NSStringFromRange(range)];
+        return;
     }
-    if ((opts & NSStringEnumerationByParagraphs) != 0)
-    {
-        options |= kCFStringTokenizerUnitParagraph;
-    }
-    if ((opts & NSStringEnumerationByWords) != 0)
-    {
-        options |= kCFStringTokenizerUnitWord;
-    }
-    if ((opts & NSStringEnumerationBySentences) != 0)
-    {
-        options |= kCFStringTokenizerUnitSentence;
-    }
-#warning TODO https://code.google.com/p/apportable/issues/detail?id=272
 
-    CFLocaleRef locale = CFLocaleCopyCurrent();
-    CFStringTokenizerRef tokenizer = CFStringTokenizerCreate(kCFAllocatorDefault, (CFStringRef)self, CFRangeMake(range.location, range.length), options, locale);
+    // The unit is a number, not a set of flags. First find the pieces: where
+    // each starts, where it ends and where the next one starts.
+    NSUInteger unit = opts & 0xFF;
+    NSUInteger end = NSMaxRange(range), location = range.location;
+    NSUInteger count = 0, capacity = 16;
+    NSRange *substrings = malloc(capacity * sizeof(NSRange));
+    NSRange *enclosing = malloc(capacity * sizeof(NSRange));
+#define ADD_PIECE(substringRange, enclosingRange)                             \
+    do                                                                        \
+    {                                                                         \
+        if (count == capacity)                                                \
+        {                                                                     \
+            capacity *= 2;                                                    \
+            substrings = realloc(substrings, capacity * sizeof(NSRange));     \
+            enclosing = realloc(enclosing, capacity * sizeof(NSRange));       \
+        }                                                                     \
+        substrings[count] = (substringRange);                                 \
+        enclosing[count++] = (enclosingRange);                                \
+    } while (0)
 
-    CFStringTokenizerTokenType type = kCFStringTokenizerTokenNone;
+    if (unit == NSStringEnumerationByWords || unit == NSStringEnumerationBySentences)
+    {
+        CFLocaleRef locale = CFLocaleCopyCurrent();
+        CFStringTokenizerRef tokenizer = CFStringTokenizerCreate(kCFAllocatorDefault, (CFStringRef)self, CFRangeMake(range.location, range.length),
+            unit == NSStringEnumerationByWords ? kCFStringTokenizerUnitWord : kCFStringTokenizerUnitSentence, locale);
+        while (tokenizer != NULL && CFStringTokenizerAdvanceToNextToken(tokenizer) != kCFStringTokenizerTokenNone)
+        {
+            CFRange token = CFStringTokenizerGetCurrentTokenRange(tokenizer);
+            NSRange piece = NSMakeRange(token.location, token.length);
+            if (count > 0)
+            {
+                enclosing[count - 1].length = piece.location - enclosing[count - 1].location;
+            }
+            ADD_PIECE(piece, NSMakeRange(count > 0 ? piece.location : range.location, NSMaxRange(piece) - (count > 0 ? piece.location : range.location)));
+        }
+        if (count > 0)
+        {
+            enclosing[count - 1].length = end - enclosing[count - 1].location;
+        }
+        if (tokenizer != NULL)
+        {
+            CFRelease(tokenizer);
+        }
+        CFRelease(locale);
+    }
+    else if (unit == NSStringEnumerationByComposedCharacterSequences)
+    {
+        while (location < end)
+        {
+            NSRange piece = [self rangeOfComposedCharacterSequenceAtIndex:location];
+            if (NSMaxRange(piece) <= location)
+            {
+                piece = NSMakeRange(location, 1);
+            }
+            ADD_PIECE(piece, piece);
+            location = NSMaxRange(piece);
+        }
+    }
+    else
+    {
+        while (location < end)
+        {
+            NSUInteger next, contentsEnd;
+            [self _getBlockStart:NULL end:&next contentsEnd:&contentsEnd forRange:NSMakeRange(location, 0) stopAtLineSeparators:unit == NSStringEnumerationByLines];
+            contentsEnd = MIN(contentsEnd, end);
+            next = MIN(next, end);
+            ADD_PIECE(NSMakeRange(location, contentsEnd - location), NSMakeRange(location, next - location));
+            if (next <= location)
+            {
+                break;
+            }
+            location = next;
+        }
+    }
+#undef ADD_PIECE
+
     BOOL stop = NO;
-    while (kCFStringTokenizerTokenNone != (type = CFStringTokenizerAdvanceToNextToken(tokenizer)) && !stop)
+    for (NSUInteger i = 0; i < count && !stop; i++)
     {
-        CFRange tokenRange = CFStringTokenizerGetCurrentTokenRange(tokenizer);
-        NSRange substringRange = NSMakeRange(tokenRange.location, tokenRange.length);
-        NSString *substring = [self substringWithRange:substringRange];
-        block(substring, substringRange, substringRange /* this is incorrect and should be fixed */, &stop);
+        NSUInteger index = (opts & NSStringEnumerationReverse) != 0 ? count - 1 - i : i;
+        @autoreleasepool
+        {
+            NSString *substring = (opts & NSStringEnumerationSubstringNotRequired) != 0 ? nil : [self substringWithRange:substrings[index]];
+            block(substring, substrings[index], enclosing[index], &stop);
+        }
     }
-
-    CFRelease(tokenizer);
-    CFRelease(locale);
+    free(substrings);
+    free(enclosing);
 }
 
 - (void)enumerateLinesUsingBlock:(void (^)(NSString *line, BOOL *stop))block

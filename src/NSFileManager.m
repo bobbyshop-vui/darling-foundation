@@ -110,6 +110,26 @@ static int _NSFileManagerStat(NSString *path, struct stat *s, BOOL followLinks)
     return err;
 }
 
+static NSDictionary *_NSLegacyErrorInfo(NSError *error, NSString *path, NSString *toPath)
+{
+    NSMutableDictionary *info = [NSMutableDictionary dictionary];
+    NSString *reason = [error localizedDescription];
+    if (reason == nil)
+    {
+        reason = @"Unknown error";
+    }
+    [info setObject:reason forKey:@"Error"];
+    if (path != nil)
+    {
+        [info setObject:path forKey:@"Path"];
+    }
+    if (toPath != nil)
+    {
+        [info setObject:toPath forKey:@"ToPath"];
+    }
+    return info;
+}
+
 @implementation NSFileManager
 
 static void initializeDirectories(NSMutableSet *paths, NSSearchPathDirectory directory)
@@ -2032,6 +2052,75 @@ static BOOL _NSFileContentsEqual(const char *a, const char *b)
         *error = [NSError errorWithDomain:NSCocoaErrorDomain code:NSFileReadUnknownError userInfo:nil];
     }
     return nil;
+}
+
+- (BOOL)_legacyFinishWithResult:(BOOL)result error:(NSError *)error path:(NSString *)path toPath:(NSString *)toPath handler:(id)handler
+{
+    if (result)
+    {
+        return YES;
+    }
+    if (handler != nil && [handler respondsToSelector:@selector(fileManager:shouldProceedAfterError:)])
+    {
+        // The handler decides whether the failure is fatal. The operation itself still failed.
+        [handler fileManager:self shouldProceedAfterError:_NSLegacyErrorInfo(error, path, toPath)];
+    }
+    return NO;
+}
+
+- (BOOL)movePath:(NSString *)src toPath:(NSString *)dest handler:(id)handler
+{
+    if (handler != nil && [handler respondsToSelector:@selector(fileManager:willProcessPath:)])
+    {
+        [handler fileManager:self willProcessPath:src];
+    }
+    NSError *error = nil;
+    BOOL result = [self moveItemAtPath:src toPath:dest error:&error];
+    return [self _legacyFinishWithResult:result error:error path:src toPath:dest handler:handler];
+}
+
+- (BOOL)removeFileAtPath:(NSString *)path handler:(id)handler
+{
+    if (handler != nil && [handler respondsToSelector:@selector(fileManager:willProcessPath:)])
+    {
+        [handler fileManager:self willProcessPath:path];
+    }
+    NSError *error = nil;
+    BOOL result = [self removeItemAtPath:path error:&error];
+    return [self _legacyFinishWithResult:result error:error path:path toPath:nil handler:handler];
+}
+
+- (NSURL *)homeDirectoryForCurrentUser
+{
+    return [NSURL fileURLWithPath:NSHomeDirectory() isDirectory:YES];
+}
+
+// Moves src to dst, falling back to copy and remove when they live on different file systems.
+- (BOOL)_moveItemAtPath:(NSString *)src toPathAllowingCrossDevice:(NSString *)dst error:(NSError **)error
+{
+    if (rename([src fileSystemRepresentation], [dst fileSystemRepresentation]) == 0)
+    {
+        return YES;
+    }
+    int code = errno;
+    if (code == EXDEV)
+    {
+        NSError *copyError = nil;
+        if ([self copyItemAtPath:src toPath:dst error:&copyError] && [self removeItemAtPath:src error:&copyError])
+        {
+            return YES;
+        }
+        if (error != NULL)
+        {
+            *error = copyError;
+        }
+        return NO;
+    }
+    if (error != NULL)
+    {
+        *error = _NSErrorWithFilePathAndErrno(src, code);
+    }
+    return NO;
 }
 
 @end

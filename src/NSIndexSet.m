@@ -111,24 +111,25 @@ static inline void NSIndexSetBuildCache(NSIndexSetCache **cache, RangeList *rang
     RangeList *entry = NULL;
     NSUInteger rangeCount = 0;
     NSUInteger count = 0;
-    NSUInteger capacity = 0;
+    NSUInteger capacity = STACK_SIZE;
     
     DL_FOREACH(ranges, entry)
     {
-        if (rangeCount > STACK_SIZE && values == &stack_values[0])
-        {
-            values = malloc(capacity * sizeof(RangeList *));
-            if (values == NULL)
-            {
-                free(*cache);
-                *cache = NULL;
-                return;
-            }
-        }
-        else if (rangeCount > STACK_SIZE && rangeCount + 1 > capacity)
+        if (rangeCount == capacity)
         {
             capacity *= 2;
-            values = reallocf(values, capacity * sizeof(RangeList *));
+            if (values == &stack_values[0])
+            {
+                values = malloc(capacity * sizeof(RangeList *));
+                if (values != NULL)
+                {
+                    memcpy(values, stack_values, rangeCount * sizeof(RangeList *));
+                }
+            }
+            else
+            {
+                values = reallocf(values, capacity * sizeof(RangeList *));
+            }
             if (values == NULL) // prev values cleaned up by reallocf
             {
                 free(*cache);
@@ -150,6 +151,7 @@ static inline void NSIndexSetBuildCache(NSIndexSetCache **cache, RangeList *rang
     
     (*cache)->ranges = CFArrayCreate(kCFAllocatorDefault, (const void **)values, rangeCount, &callbacks);
     (*cache)->rangeCount = rangeCount;
+    (*cache)->count = count;
     
     if (values != &stack_values[0] && values != NULL)
     {
@@ -1585,7 +1587,7 @@ static NSUInteger __NSEnumerateIndexSingleIndexRange(NSRange range, NSEnumeratio
     else if (options & NSEnumerationReverse)
     {
         BOOL stop = NO;
-        for (NSInteger i = range.location + range.length - 1 ; i >= range.location; i--)
+        for (NSInteger i = (NSInteger)(range.location + range.length) - 1 ; i >= (NSInteger)range.location; i--)
         {
             if (block(i, &stop))
             {
@@ -1778,7 +1780,7 @@ static NSIndexSet *__NSEnumerateIndexesSingleIndexRange(NSRange range, NSEnumera
     else if (options & NSEnumerationReverse)
     {
         BOOL stop = NO;
-        for (NSInteger i = range.location + range.length - 1 ; i >= range.location; i--)
+        for (NSInteger i = (NSInteger)(range.location + range.length) - 1 ; i >= (NSInteger)range.location; i--)
         {
             if (block(i, &stop))
             {
@@ -2034,6 +2036,25 @@ static NSIndexSet *__NSEnumerateIndexesMultipleIndexRangesWithNonZeroOptions(NSI
     }
 }
 
+- (NSUInteger)_indexOfRangeContainingIndex:(NSUInteger)value
+{
+    __block NSUInteger result = NSNotFound;
+    __block NSUInteger current = 0;
+    [self enumerateRangesUsingBlock:^(NSRange range, BOOL *stop) {
+        if (value < range.location)
+        {
+            *stop = YES;
+        }
+        else if (value - range.location < range.length)
+        {
+            result = current;
+            *stop = YES;
+        }
+        current++;
+    }];
+    return result;
+}
+
 @end
 
 @implementation NSMutableIndexSet
@@ -2213,7 +2234,10 @@ static NSIndexSet *__NSEnumerateIndexesMultipleIndexRangesWithNonZeroOptions(NSI
                 second->range.location = end + 1;
                 second->range.length = rangeEnd - end;
                 
-                DL_INSERT(MULTIPLE_RANGE_DATA(self), ptr, second);
+                // The second part follows ptr (DL_INSERT inserts before
+                // its node, and evaluates it repeatedly: pass a copy).
+                RangeList *following = ptr->next;
+                DL_INSERT(MULTIPLE_RANGE_DATA(self), following, second);
                 break;
             }
         }

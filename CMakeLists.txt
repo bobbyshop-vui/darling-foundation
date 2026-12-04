@@ -238,6 +238,13 @@ set(foundation_sources
 	src/NSVariableAssignmentExpression.m
 	src/NSVariableExpression.m
 	src/NSWebKitSupport.m
+	src/NSBundleResourceRequest.m
+	src/NSCalendar+XcodeAdditions.m
+	src/NSFileVersion.m
+	src/NSMutableOrderedSet+XcodeAdditions.m
+	src/NSOrderedSet+XcodeAdditions.m
+	src/XcodeLazySymbols.m
+	src/_NSExtensionContextVendor.m
 	src/NSXMLDocument.m
 	src/NSXMLDTD.m
 	src/NSXMLDTDNode.m

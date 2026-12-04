@@ -380,6 +380,12 @@ SINGLETON_RR()
 {
 }
 
+// Private; Xcode asks how many -disableSuddenTermination calls are outstanding.
+- (NSInteger)_suddenTerminationDisablingCount
+{
+    return 0;
+}
+
 @end
 
 // Nothing in Darling terminates an idle app, so the calls only have to exist and the flag round-trips.

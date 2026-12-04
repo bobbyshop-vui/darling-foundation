@@ -850,14 +850,16 @@ static char DarlingBarrierKey, DarlingBarrierOpKey, DarlingProgressKey;
         NSLog(@"operation %@ is already scheduled in another queue", op);
         NSOperationQueue *otherQueue = op._internal->_queue;
         //TODO.. if we can't aquire a lock, defer until later.
-        pthread_mutex_lock(&(otherQueue->_queuelock));
+        // KVO notifications go out without the queue lock held: observers
+        // may wait for other threads that need the queue.
         [otherQueue willChangeValueForKey:@"operationCount"];
         [otherQueue willChangeValueForKey:@"operations"];
+        pthread_mutex_lock(&(otherQueue->_queuelock));
         [otherQueue->_operations removeObjectIdenticalTo:op];
         [otherQueue->_pendingOperations removeObjectIdenticalTo:op];
+        pthread_mutex_unlock(&(otherQueue->_queuelock));
         [otherQueue didChangeValueForKey:@"operations"];
         [otherQueue didChangeValueForKey:@"operationCount"];
-        pthread_mutex_unlock(&(otherQueue->_queuelock));
     }
 
     pthread_mutex_lock(&_queuelock);
@@ -869,12 +871,14 @@ static char DarlingBarrierKey, DarlingBarrierOpKey, DarlingProgressKey;
     }
 
     op._internal->_queue = self;
+    pthread_mutex_unlock(&_queuelock);
     [self willChangeValueForKey:@"operationCount"];
     [self willChangeValueForKey:@"operations"];
+    pthread_mutex_lock(&_queuelock);
     [_pendingOperations addObject:op];
+    pthread_mutex_unlock(&_queuelock);
     [self didChangeValueForKey:@"operations"];
     [self didChangeValueForKey:@"operationCount"];
-    pthread_mutex_unlock(&_queuelock);
     [op release];
 
     if ([op isReady] && !_suspended)
@@ -1014,17 +1018,22 @@ static char DarlingBarrierKey, DarlingBarrierOpKey, DarlingProgressKey;
     }
     //just incase some takes an operation out of being finished after we queue up doing this.
 
-    pthread_mutex_lock(&_queuelock);
-    // Finished operations are reported more than once; only the removal of a queued operation counts as completed.
-    BOOL wasQueued = [_operations indexOfObjectIdenticalTo:opi->_operation] != NSNotFound;
+    // As in -addOperation:, notify without holding the queue lock. The queue
+    // may hold the last reference to the operation: it is released after the
+    // lock, since its -dealloc can wait for other threads.
+    NSOperation *operation = [opi->_operation retain];
     [self willChangeValueForKey:@"operationCount"];
     [self willChangeValueForKey:@"operations"];
-    [_operations removeObjectIdenticalTo:opi->_operation];
-    [self didChangeValueForKey:@"operations"];
-    [self didChangeValueForKey:@"operationCount"];
-    if (wasQueued && objc_getAssociatedObject(opi->_operation, &DarlingBarrierOpKey) == nil)
+    pthread_mutex_lock(&_queuelock);
+    // Finished operations are reported more than once; only the removal of a queued operation counts as completed.
+    BOOL wasQueued = [_operations indexOfObjectIdenticalTo:operation] != NSNotFound;
+    [_operations removeObjectIdenticalTo:operation];
+    if (wasQueued && objc_getAssociatedObject(operation, &DarlingBarrierOpKey) == nil)
         [self _darlingProgressOperationFinished];
     pthread_mutex_unlock(&_queuelock);
+    [self didChangeValueForKey:@"operations"];
+    [self didChangeValueForKey:@"operationCount"];
+    [operation release];
     [self _queueSchedulerRun];
 }
 
