@@ -3,10 +3,9 @@
 #import <Foundation/NSError.h>
 #import <objc/runtime.h>
 
-// The +sessionWithConfiguration:..., +sharedSession, -dataTaskWith... and
-// -downloadTaskWith... methods are already inherited from __NSCFURLSession
-// (NSURLSession's superclass is switched to it at +initialize), so only
-// -invalidateAndCancel, which nothing implements, is added here.
+// The public factories return __NSCFURLSession instances, a concrete
+// NSURLSession subclass implemented in CFNetwork. This category adds the
+// Foundation-only -invalidateAndCancel method.
 
 @implementation NSURLSession (XcodeAdditions)
 
